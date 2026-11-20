@@ -7,7 +7,12 @@
 //! plays N seeds of each (default 2), `RP_ROUND=S` makes the bouts' rounds
 //! S seconds long (default 30), `RP_ROUNDS=N` plays N of them with the
 //! game's ten seconds' rest between (default 1), and `RP_LEVEL` /
-//! `RP_PLAYER` keep one level or player.
+//! `RP_PLAYER` keep one level or player. `RP_BARE=1` also counts, for each
+//! fighter, the steps on which bone showed through its unbroken skin, as the
+//! engine's checks find it (`rp::inspect::shown`), a bone that came out
+//! beside torn skin counted as a wound for as long as it keeps showing; and
+//! `RP_SET=name=value,...` changes the engine's settings for every bout, as
+//! `--set` does (`muscle_fatigue=0` to leave the fighters untiring).
 
 use realistic_physics as rp;
 
@@ -167,6 +172,9 @@ pub struct Tally {
     pub in_reach: f64,
     /// Steps the opponent took back, and in.
     pub opponent_steps: [u32; 2],
+    /// With `RP_BARE`, the steps on which bone of each fighter showed
+    /// through unbroken skin.
+    pub bone_through_skin: [u32; 2],
     pub outcome: Option<Outcome>,
     /// A fighter went down, knocked down or slipping.
     pub fell: bool,
@@ -179,7 +187,17 @@ pub const SLOW_SPEEDS: [f64; 3] = [6.5, 7.0, 7.5];
 /// Plays a bout of `rules` against an opponent of `level`, its decisions
 /// following from `seed`, with `player` playing the left fighter.
 pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally {
-    let mut game = Game::with(seed, level, rules, rp::Materials::default());
+    let mut materials = rp::Materials::default();
+    if let Ok(settings) = std::env::var("RP_SET") {
+        for setting in settings.split(',').filter(|setting| !setting.is_empty()) {
+            let (name, value) = setting.split_once('=').expect("RP_SET takes name=value");
+            materials.set(name, value).expect("RP_SET names a setting");
+        }
+    }
+    let watch_bones = std::env::var("RP_BARE").is_ok();
+    // Each bone showing now, and whether it came out beside torn skin.
+    let mut wounded: Vec<bool> = Vec::new();
+    let mut game = Game::with(seed, level, rules, materials);
     let mut script = Script::new(player, seed ^ 0x5EED);
     let dt = game.world.materials().fixed_dt;
     let mut tally = Tally::default();
@@ -220,6 +238,49 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
         }
         if game.apart() <= REACH {
             tally.in_reach += dt;
+        }
+        if watch_bones {
+            let bones = game.world.bones();
+            wounded.resize(bones.len(), false);
+            let mut showing = vec![false; bones.len()];
+            let mut through_skin = [false; 2];
+            for bare in rp::inspect::bare_bones(&game.world) {
+                let Some(shown) = rp::inspect::shown(&game.world, &bare) else {
+                    continue;
+                };
+                showing[bare.bone] = true;
+                match shown {
+                    rp::inspect::Shown::InWound => wounded[bare.bone] = true,
+                    rp::inspect::Shown::Whole if !wounded[bare.bone] => {
+                        let body = bones[bare.bone].body as usize;
+                        if let Some(fighter) = through_skin.get_mut(body) {
+                            *fighter = true;
+                        }
+                        // `RP_BARE=2` prints each one: when, which bone,
+                        // how far out, and what its fighter was doing.
+                        if std::env::var("RP_BARE").is_ok_and(|value| value == "2") {
+                            println!(
+                                "{} {} seed {seed}: {clock:6.2}s fighter {body} bone {} out {:.1} px at ({:.0}, {:.0}), tired {:.2}; {:?}",
+                                level.name(),
+                                format!("{player:?}").to_lowercase(),
+                                bare.bone,
+                                bare.out,
+                                bare.farthest.x,
+                                bare.farthest.y,
+                                game.tiredness(body.min(1)),
+                                game.world.fighter_doing(body).unwrap_or_default(),
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for (wound, shows) in wounded.iter_mut().zip(showing) {
+                *wound &= shows;
+            }
+            for fighter in [LEFT, RIGHT] {
+                tally.bone_through_skin[fighter] += u32::from(through_skin[fighter]);
+            }
         }
         // `RP_TRACE_BOUT=1`: twice a second, how far apart the fighters
         // stand, where each stands across the ring, how tired each is, and
@@ -535,6 +596,7 @@ masher: {masher:?}"
             outcomes: [u32; 3],
             counted: [f64; 2],
             tired: [f64; 2],
+            bones: [u32; 2],
             bouts: u32,
         }
         let mut summary: Vec<Row> = Vec::new();
@@ -551,6 +613,7 @@ masher: {masher:?}"
                         outcomes: [0; 3],
                         counted: [0.0; 2],
                         tired: [0.0; 2],
+                        bones: [0; 2],
                         bouts: 0,
                     });
                     summary.last_mut().unwrap()
@@ -567,6 +630,7 @@ masher: {masher:?}"
             for fighter in [LEFT, RIGHT] {
                 row.counted[fighter] += f64::from(tally.counted[fighter]);
                 row.tired[fighter] += tally.tiredness[fighter];
+                row.bones[fighter] += tally.bone_through_skin[fighter];
             }
             row.bouts += 1;
         }
@@ -606,19 +670,20 @@ masher: {masher:?}"
             );
         }
         println!();
-        println!("level   player   player won/lost/drew  counted P/O (mean)  tired P/O at the end");
+        println!("level   player   player won/lost/drew  counted P/O (mean)  tired P/O at the end  bone through skin P/O (steps, all bouts)");
         for Row {
             level,
             player,
             outcomes,
             counted,
             tired,
+            bones,
             bouts,
         } in summary
         {
             let bouts = f64::from(bouts.max(1));
             println!(
-                "{:<7} {:<8} {:>10}/{}/{}        {:>6.1}/{:<6.1}        {:.2}/{:.2}",
+                "{:<7} {:<8} {:>10}/{}/{}        {:>6.1}/{:<6.1}        {:.2}/{:.2}             {}/{}",
                 level.name(),
                 format!("{player:?}").to_lowercase(),
                 outcomes[0],
@@ -628,6 +693,8 @@ masher: {masher:?}"
                 counted[1] / bouts,
                 tired[0] / bouts,
                 tired[1] / bouts,
+                bones[0],
+                bones[1],
             );
         }
     }
