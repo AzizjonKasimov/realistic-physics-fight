@@ -3,6 +3,10 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.7.1 (2026-11-21)
+
+- A fighter whose wrist tears in a fall no longer shows the end of its forearm's bone through unbroken skin at the fist.
+
 ## v0.7 (2026-11-20)
 
 - Punching tires your arms. The bar under each fighter's name shows how much strength its arms have left: punch flat out and within seconds your punches come slower and softer and your hands come back to the guard later; rest, between punches and between rounds, and the strength comes back.
