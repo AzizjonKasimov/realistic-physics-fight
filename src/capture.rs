@@ -15,6 +15,10 @@
 //!                   the computer opponent, nor the game's rules play, so
 //!                   the bout plays again exactly as it did
 //! --frames N        steps to play (default: the script's own, plus 60)
+//! --set NAME=VALUE  plays with an engine setting changed, as the engine's
+//!                   own tools do (`Materials`), from the start or, after
+//! --set-at STEP     from that many steps on, to show a change and the way
+//!                   before from the same moment
 //! --every N         also save the screen every N steps, as OUT-NNNN.png
 //! --seed S          what the computer opponent's decisions follow from
 //!                   (default 1)
@@ -88,6 +92,9 @@ pub struct Request {
     /// With `--replay`, the moves the engine is given on each step, each
     /// with its fighter, in place of a script.
     replay: Option<Vec<Vec<(usize, realistic_physics::Move)>>>,
+    /// Engine settings to change (`--set`), each with how many steps are
+    /// played before it changes (`--set-at`), none from the start.
+    settings: Vec<(Option<usize>, String, String)>,
 }
 
 /// One step of a capture's script.
@@ -186,7 +193,34 @@ pub fn request() -> Option<Request> {
         sandbox: args.iter().any(|arg| arg == "--sandbox"),
         pad,
         replay,
+        settings: settings(&args),
     })
+}
+
+/// Each `--set NAME=VALUE`, with the `--set-at` step before it, if any.
+fn settings(args: &[String]) -> Vec<(Option<usize>, String, String)> {
+    let mut at = None;
+    let mut settings = Vec::new();
+    for pair in args.windows(2) {
+        match pair[0].as_str() {
+            "--set-at" => {
+                at = Some(pair[1].parse().unwrap_or_else(|_| {
+                    fail(&format!(
+                        "--set-at wants a number of steps, not `{}`",
+                        pair[1]
+                    ))
+                }));
+            }
+            "--set" => {
+                let (name, value) = pair[1]
+                    .split_once('=')
+                    .unwrap_or_else(|| fail(&format!("--set wants NAME=VALUE, not `{}`", pair[1])));
+                settings.push((at, name.to_string(), value.to_string()));
+            }
+            _ => {}
+        }
+    }
+    settings
 }
 
 fn value(args: &[String], name: &str) -> Option<String> {
@@ -364,12 +398,13 @@ fn parse_replay(spec: &str) -> Result<Vec<Vec<(usize, realistic_physics::Move)>>
 /// Plays the script and saves the screen.
 pub async fn run(request: Request) {
     warm_glyphs().await;
-    let mut game = Game::with(
-        request.seed,
-        request.level,
-        request.rules,
-        realistic_physics::Materials::default(),
-    );
+    let mut materials = realistic_physics::Materials::default();
+    for (_, name, value) in request.settings.iter().filter(|(at, ..)| at.is_none()) {
+        materials
+            .set(name, value)
+            .unwrap_or_else(|error| fail(&error));
+    }
+    let mut game = Game::with(request.seed, request.level, request.rules, materials);
     let length: usize = match &request.replay {
         Some(replay) => replay.len(),
         None => request
@@ -388,6 +423,15 @@ pub async fn run(request: Request) {
     let mut holds = [[false; 3]; 2];
     let mut second_player = false;
     for frame in 0..frames {
+        for (_, name, value) in request
+            .settings
+            .iter()
+            .filter(|(at, ..)| *at == Some(frame))
+        {
+            game.world
+                .set_setting(name, value)
+                .unwrap_or_else(|error| fail(&error));
+        }
         // Every step of the script due by this frame.
         while waiting == 0 && request.replay.is_none() {
             let Some(step) = script.next() else {
