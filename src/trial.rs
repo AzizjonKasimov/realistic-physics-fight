@@ -7,12 +7,25 @@
 //! plays N seeds of each (default 2), `RP_ROUND=S` makes the bouts' rounds
 //! S seconds long (default 30), `RP_ROUNDS=N` plays N of them with the
 //! game's ten seconds' rest between (default 1), and `RP_LEVEL` /
-//! `RP_PLAYER` keep one level or player. `RP_BARE=1` also counts, for each
-//! fighter, the steps on which bone showed through its unbroken skin, as the
-//! engine's checks find it (`rp::inspect::shown`), a bone that came out
-//! beside torn skin counted as a wound for as long as it keeps showing; and
-//! `RP_SET=name=value,...` changes the engine's settings for every bout, as
-//! `--set` does (`muscle_fatigue=0` to leave the fighters untiring).
+//! `RP_PLAYER` / `RP_SEED` keep one level, player, or seed. `RP_BARE=1` also
+//! counts, for each fighter, the steps on which bone showed through its
+//! unbroken skin, as the engine's checks find it (`rp::inspect::shown`), a
+//! bone that came out beside torn skin counted as a wound for as long as it
+//! keeps showing (`RP_BARE=2` prints each); and `RP_SET=name=value,...`
+//! changes the engine's settings for every bout, as `--set` does
+//! (`muscle_fatigue=0` to leave the fighters untiring), from the start or,
+//! with `RP_SET_AT=S`, from S seconds into the bout, so a change and the way
+//! before play out from the same moment.
+//!
+//! To find what moved a bone: `RP_BARE_BONE=N` with `RP_BARE_TRACE=FROM-TO`
+//! (seconds) prints, for each step between, what each phase of the engine's
+//! step did to bone N and the flesh tied to it, and how far it slid the
+//! flesh along and across the bone (`rp::inspect::followed_phases`;
+//! `RP_BARE_MIN` the least movement printed, in pixels, `RP_BARE_RUNS=1`
+//! each run of a phase on its own line), with the joints on it against
+//! their ranges and the limbs pressing on it; and `RP_STORY=1` prints every
+//! injury the engine's rules decided in each bout, frame by frame
+//! (`rp::inspect::story`).
 
 use realistic_physics as rp;
 
@@ -188,9 +201,26 @@ pub const SLOW_SPEEDS: [f64; 3] = [6.5, 7.0, 7.5];
 /// following from `seed`, with `player` playing the left fighter.
 pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally {
     let mut materials = rp::Materials::default();
-    if let Ok(settings) = std::env::var("RP_SET") {
-        for setting in settings.split(',').filter(|setting| !setting.is_empty()) {
-            let (name, value) = setting.split_once('=').expect("RP_SET takes name=value");
+    let settings: Vec<(String, String)> = std::env::var("RP_SET")
+        .ok()
+        .map(|settings| {
+            settings
+                .split(',')
+                .filter(|setting| !setting.is_empty())
+                .map(|setting| {
+                    let (name, value) = setting.split_once('=').expect("RP_SET takes name=value");
+                    (name.to_string(), value.to_string())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    // `RP_SET_AT=S` applies `RP_SET`'s settings only from S seconds into the
+    // bout, to set a change beside the way before from the same moment.
+    let set_at = std::env::var("RP_SET_AT")
+        .ok()
+        .and_then(|seconds| seconds.parse::<f64>().ok());
+    if set_at.is_none() {
+        for (name, value) in &settings {
             materials.set(name, value).expect("RP_SET names a setting");
         }
     }
@@ -206,10 +236,46 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
     let mut came_back: Option<f64> = None;
     let mut clock = 0.0;
     let length = rules.rounds as f64 * (rules.round_seconds + rules.break_seconds) + 1.0;
+    // `RP_BARE_BONE=N` with `RP_BARE_TRACE=FROM-TO` (seconds on the bout's
+    // clock) follows bone N and the flesh tied to it through each phase of
+    // those steps (`rp::inspect::followed_phases`; `RP_BARE_MIN`, the least
+    // movement printed, in pixels, and `RP_BARE_RUNS=1`, each run of a phase
+    // on its own line), with the limbs pressing on it.
+    let follow = std::env::var("RP_BARE_BONE")
+        .ok()
+        .and_then(|bone| bone.parse::<usize>().ok());
+    let window = std::env::var("RP_BARE_TRACE")
+        .ok()
+        .and_then(|value| {
+            let (from, to) = value.split_once('-')?;
+            Some(from.parse::<f64>().ok()?..=to.parse::<f64>().ok()?)
+        })
+        .unwrap_or(1.0..=0.0);
+    // `RP_STORY=1` keeps the engine's journal and prints, once the bout is
+    // over, every injury its rules decided (`rp::inspect::story`).
+    let story = std::env::var("RP_STORY").is_ok();
+    if story {
+        game.world.keep_journal();
+    }
     while clock < length && game.outcome().is_none() {
+        if set_at.is_some_and(|at| clock < at && clock + dt >= at) {
+            for (name, value) in &settings {
+                game.world
+                    .set_setting(name, value)
+                    .expect("RP_SET names a setting");
+            }
+        }
         script.play(&mut game, dt);
+        let followed = follow.filter(|_| window.contains(&(clock + dt)));
+        let flesh = followed.map_or(Vec::new(), |bone| {
+            rp::inspect::follow_bone(&mut game.world, bone)
+        });
         game.step();
         clock += dt;
+        if let Some(bone) = followed {
+            print_followed(&game, level, player, seed, clock, bone, &flesh);
+            game.world.trace(&[]);
+        }
         for fighter in [LEFT, RIGHT] {
             let doing = game.world.fighter_doing(fighter).unwrap_or_default();
             let now = doing.punch.is_some_and(|punch| punch.going_out);
@@ -331,7 +397,81 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
         }
     }
     tally.outcome = game.outcome().map(|(outcome, _)| outcome);
+    if let Some(journal) = game.world.journal().filter(|_| story) {
+        println!(
+            "story of {} {} seed {seed} (a frame is a step, {:.4} s):",
+            level.name(),
+            format!("{player:?}").to_lowercase(),
+            dt
+        );
+        for line in rp::inspect::story(&game.world, journal) {
+            println!("  {line}");
+        }
+    }
     tally
+}
+
+/// Prints what each phase of the last step did to bone `bone` and the
+/// flesh tied to it (`RP_BARE_BONE`, `RP_BARE_TRACE`), how far it showed out
+/// of the flesh, what its fighter was doing, and the limbs pressing on it.
+fn print_followed(
+    game: &Game,
+    level: Level,
+    player: Player,
+    seed: u64,
+    clock: f64,
+    bone: usize,
+    flesh: &[usize],
+) {
+    let least = std::env::var("RP_BARE_MIN")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0.5);
+    let each_run = std::env::var("RP_BARE_RUNS").is_ok();
+    let lines = rp::inspect::followed_phases(&game.world, bone, flesh, least, each_run);
+    let Some((first, phases)) = lines.split_first() else {
+        return;
+    };
+    let out = rp::inspect::bare_bones(&game.world)
+        .into_iter()
+        .find(|bare| bare.bone == bone)
+        .map_or(0.0, |bare| bare.out);
+    let body = game.world.bones()[bone].body as usize;
+    println!(
+        "{} {} seed {seed}: {clock:6.2}s {first}, out {out:.1} px; {:?}",
+        level.name(),
+        format!("{player:?}").to_lowercase(),
+        game.world.fighter_doing(body).unwrap_or_default(),
+    );
+    for line in phases {
+        println!("    {line}");
+    }
+    // The joints on it: how far each is turned against its range, and
+    // whether it has slipped out of place or torn.
+    for (index, joint) in game.world.bone_joints().iter().enumerate() {
+        if joint.a != bone && joint.b != bone {
+            continue;
+        }
+        let other = if joint.a == bone { joint.b } else { joint.a };
+        let turned = game.world.joint_turn(index).unwrap_or(f64::NAN);
+        println!(
+            "    joint with {} [{other}]: turned {turned:+.2} rad, its range {:+.2} to {:+.2}{}{}",
+            rp::inspect::bone_name(&game.world, other),
+            joint.min_angle,
+            joint.max_angle,
+            if joint.subluxated { ", slipped" } else { "" },
+            if joint.broken { ", torn" } else { "" },
+        );
+    }
+    let named = format!("bone {bone} ");
+    for line in game
+        .world
+        .traced_clashes()
+        .iter()
+        .filter(|line| line.contains(&named))
+    {
+        println!("    {line}");
+    }
 }
 
 #[cfg(test)]
@@ -552,7 +692,10 @@ masher: {masher:?}"
                     continue;
                 }
                 for seed in 1..=bouts {
-                    jobs.push((level, player, seed));
+                    // `RP_SEED=N` keeps that seed alone.
+                    if env_number("RP_SEED", seed as f64) as u64 == seed {
+                        jobs.push((level, player, seed));
+                    }
                 }
             }
         }

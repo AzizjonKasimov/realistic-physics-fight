@@ -3,6 +3,11 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.7.2 (2026-11-22)
+
+- Punches landing on the jaw no longer tear the flesh of the punching hand off its bone, which after many punches let the hand's bone show through the knuckles.
+- Bone shows far less often after a fighter falls: the floor now lifts a fighter's limbs with their flesh instead of dragging the bones out of it, which tore the flesh off a shin and left the bone showing at the ankle.
+
 ## v0.7.1 (2026-11-21)
 
 - A fighter whose wrist tears in a fall no longer shows the end of its forearm's bone through unbroken skin at the fist.
