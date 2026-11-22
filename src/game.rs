@@ -383,8 +383,10 @@ impl Game {
 
     /// One simulation step: the players' and the computer opponent's moves,
     /// then the world moving on, the bout's clock and count, and the camera
-    /// following it.
-    pub fn step(&mut self) {
+    /// following it. Returns the moves the step gave the engine, each with
+    /// its fighter, which a bout recorded and replayed (`step_moves`) plays
+    /// step for step.
+    pub fn step(&mut self) -> Vec<(usize, rp::Move)> {
         let dt = self.world.materials().fixed_dt;
         if let Some(idle) = &mut self.second_player {
             *idle += dt;
@@ -469,8 +471,25 @@ impl Game {
         }
         // Each fighter is told at most three holds, a step, and a punch.
         debug_assert!(moves.len() <= rp::MOVES_A_STEP);
+        self.step_world(&moves);
+        moves
+    }
+
+    /// One simulation step with exactly `moves` given to the engine, as a
+    /// step recorded from a bout gave them (`last_moves`): neither player's
+    /// keys nor the computer opponent play, and the game's rules change
+    /// none of them, so a recorded bout plays again step for step as it
+    /// did. The bout's clock and count and the camera go on as in `step`.
+    pub fn step_moves(&mut self, moves: &[(usize, rp::Move)]) {
+        self.step_world(moves);
+    }
+
+    /// The world moving on a step with `moves`, then the bout's clock and
+    /// count and the camera following it.
+    fn step_world(&mut self, moves: &[(usize, rp::Move)]) {
+        let dt = self.world.materials().fixed_dt;
         let mut input = rp::InputState::default();
-        for (slot, made) in input.moves.iter_mut().zip(moves) {
+        for (slot, &made) in input.moves.iter_mut().zip(moves) {
             *slot = Some(made);
         }
         self.world.capture_motion(&mut self.earlier);

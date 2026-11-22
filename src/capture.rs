@@ -7,7 +7,13 @@
 //! --size WXH        window size (default 1280x720)
 //! --script SPEC     the players' moves, steps separated by `:` (below)
 //! --gesture SPEC    both fighters' moves as the engine writes and films
-//!                   them (below), in place of a script
+//!                   them (below), in place of a script; @FILE reads it
+//!                   from FILE
+//! --replay          gives the gesture's moves to the engine step for
+//!                   step as they are, as a bout recorded by the trial
+//!                   (`RP_GESTURE=1`) gave them: neither the players' keys,
+//!                   the computer opponent, nor the game's rules play, so
+//!                   the bout plays again exactly as it did
 //! --frames N        steps to play (default: the script's own, plus 60)
 //! --every N         also save the screen every N steps, as OUT-NNNN.png
 //! --seed S          what the computer opponent's decisions follow from
@@ -45,7 +51,12 @@
 //! says, so an engine fight plays in the game step for step as it played
 //! there, unless a fighter punches while blocking or steps past the ring's
 //! edge, which the game's rules change: random fight 90 knocks the left
-//! fighter out on step 159.
+//! fighter out on step 159. With `--replay` the moves reach the engine as
+//! written, on the steps written: a bout the trial recorded, its own
+//! opponent's decisions included, plays again step for step, on the engine
+//! the game is built on, and the same moves on another engine show what
+//! that engine does with them. Every saved frame names each bone showing
+//! through unbroken skin there and where on the screen it shows.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -74,6 +85,9 @@ pub struct Request {
     sandbox: bool,
     /// The game controller whose buttons the screen shows, if any.
     pad: Option<PadKind>,
+    /// With `--replay`, the moves the engine is given on each step, each
+    /// with its fighter, in place of a script.
+    replay: Option<Vec<Vec<(usize, realistic_physics::Move)>>>,
 }
 
 /// One step of a capture's script.
@@ -102,12 +116,23 @@ pub fn window_size() -> Option<(i32, i32)> {
 pub fn request() -> Option<Request> {
     let args: Vec<String> = env::args().collect();
     let path = PathBuf::from(value(&args, "--capture")?);
-    let script = match (value(&args, "--script"), value(&args, "--gesture")) {
+    let gesture = value(&args, "--gesture").map(|spec| match spec.strip_prefix('@') {
+        Some(file) => std::fs::read_to_string(file)
+            .unwrap_or_else(|error| fail(&format!("cannot read {file}: {error}"))),
+        None => spec,
+    });
+    let replay = args.iter().any(|arg| arg == "--replay");
+    let script = match (value(&args, "--script"), &gesture) {
         (Some(_), Some(_)) => fail("--script and --gesture each give the moves; pass one"),
         (Some(spec), None) => parse(&spec).unwrap_or_else(|error| fail(&error)),
-        (None, Some(spec)) => parse_gesture(&spec).unwrap_or_else(|error| fail(&error)),
+        (None, Some(_)) if replay => Vec::new(),
+        (None, Some(spec)) => parse_gesture(spec).unwrap_or_else(|error| fail(&error)),
         (None, None) => Vec::new(),
     };
+    let replay = replay.then(|| {
+        let spec = gesture.unwrap_or_else(|| fail("--replay plays a --gesture"));
+        parse_replay(&spec).unwrap_or_else(|error| fail(&error))
+    });
     let number = |name: &str| {
         value(&args, name).map(|text| {
             text.parse::<usize>()
@@ -160,6 +185,7 @@ pub fn request() -> Option<Request> {
         touch: args.iter().any(|arg| arg == "--touch"),
         sandbox: args.iter().any(|arg| arg == "--sandbox"),
         pad,
+        replay,
     })
 }
 
@@ -274,6 +300,67 @@ fn parse_gesture(spec: &str) -> Result<Vec<Step>, String> {
     Ok(steps)
 }
 
+/// The moves an engine gesture gives on each step (the module's notes), for
+/// `--replay`: its tool and place passed over, each `wait=N` moving on N
+/// steps.
+fn parse_replay(spec: &str) -> Result<Vec<Vec<(usize, realistic_physics::Move)>>, String> {
+    use realistic_physics::Move;
+    let mut steps: Vec<Vec<(usize, Move)>> = vec![Vec::new()];
+    let parts = spec
+        .split(':')
+        .map(str::trim)
+        .filter(|part| !part.is_empty());
+    for (index, part) in parts.enumerate() {
+        let tool = index == 0
+            && !part.contains('=')
+            && !matches!(part, "jab" | "jab2" | "cross" | "cross2");
+        if tool || part.contains(',') {
+            continue;
+        }
+        let (word, setting) = match part.split_once('=') {
+            Some((word, setting)) => (word, Some(setting)),
+            None => (part, None),
+        };
+        let (base, fighter) = match word.strip_suffix('2') {
+            Some(base) => (base, RIGHT),
+            None => (word, LEFT),
+        };
+        let held = |setting: Option<&str>| match setting {
+            Some("on") => Ok(true),
+            Some("off") => Ok(false),
+            _ => Err(format!("`{part}` wants =on or =off")),
+        };
+        let made = match (base, setting) {
+            ("wait", Some(frames)) => {
+                let frames: usize = frames
+                    .parse()
+                    .map_err(|_| format!("`{part}` wants a number of steps"))?;
+                steps.extend((0..frames).map(|_| Vec::new()));
+                continue;
+            }
+            ("jab", None) => Move::Jab,
+            ("cross", None) => Move::Cross,
+            ("step", Some("in")) => Move::StepIn,
+            ("step", Some("out")) => Move::StepOut,
+            ("back", _) => Move::LeanBack(held(setting)?),
+            ("duck", _) => Move::Duck(held(setting)?),
+            ("block", _) => Move::Block(held(setting)?),
+            ("shove", Some(newton_seconds)) => Move::Shoved(
+                newton_seconds
+                    .parse()
+                    .map_err(|_| format!("`{part}` wants newton seconds"))?,
+            ),
+            _ => return Err(format!("unknown gesture step `{part}`")),
+        };
+        steps.last_mut().expect("a step").push((fighter, made));
+    }
+    // The last step's own wait leaves an empty step after it.
+    if steps.last().is_some_and(Vec::is_empty) {
+        steps.pop();
+    }
+    Ok(steps)
+}
+
 /// Plays the script and saves the screen.
 pub async fn run(request: Request) {
     warm_glyphs().await;
@@ -283,14 +370,17 @@ pub async fn run(request: Request) {
         request.rules,
         realistic_physics::Materials::default(),
     );
-    let length: usize = request
-        .script
-        .iter()
-        .map(|step| match step {
-            Step::Wait(frames) => *frames,
-            _ => 0,
-        })
-        .sum();
+    let length: usize = match &request.replay {
+        Some(replay) => replay.len(),
+        None => request
+            .script
+            .iter()
+            .map(|step| match step {
+                Step::Wait(frames) => *frames,
+                _ => 0,
+            })
+            .sum(),
+    };
     let frames = request.frames.unwrap_or(length + 60);
     let mut script = request.script.iter().copied().peekable();
     let mut waiting = 0;
@@ -299,7 +389,7 @@ pub async fn run(request: Request) {
     let mut second_player = false;
     for frame in 0..frames {
         // Every step of the script due by this frame.
-        while waiting == 0 {
+        while waiting == 0 && request.replay.is_none() {
             let Some(step) = script.next() else {
                 break;
             };
@@ -325,7 +415,12 @@ pub async fn run(request: Request) {
         }
         let ended = game.outcome().is_some();
         let counting = game.bout.count().is_some();
-        game.step();
+        match &request.replay {
+            Some(replay) => game.step_moves(replay.get(frame).map_or(&[][..], Vec::as_slice)),
+            None => {
+                game.step();
+            }
+        }
         let side = |fighter: usize| if fighter == LEFT { "left" } else { "right" };
         // Every punch that landed and on what, numbered as the saved frames
         // are, to find the moments worth filming slowly.
@@ -405,6 +500,24 @@ async fn save(game: &Game, request: &Request, held: &[Button], step: Option<usiz
     next_frame().await;
     hud::draw(game, &layout, held);
     let path = step_path(&request.path, step);
+    // Each bone showing through unbroken skin, and where on the screen.
+    let view = layout.view(&game.camera);
+    for bare in realistic_physics::inspect::bare_bones(&game.world) {
+        if realistic_physics::inspect::shown(&game.world, &bare)
+            == Some(realistic_physics::inspect::Shown::Whole)
+        {
+            let at = view.to_screen(bare.farthest);
+            println!(
+                "{}: bone {} ({}) shows {:.1} px through unbroken skin, on the screen at ({:.0}, {:.0})",
+                path.display(),
+                bare.bone,
+                realistic_physics::inspect::bone_name(&game.world, bare.bone),
+                bare.out,
+                at.x,
+                at.y
+            );
+        }
+    }
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -480,6 +593,27 @@ mod tests {
         for wrong in ["jump", "wait=soon", "jab1=on", "block1", "hold=nothing"] {
             assert!(parse(wrong).is_err(), "`{wrong}` read as a step");
         }
+    }
+
+    /// A gesture to replay (`--replay`, as the bout trial records one with
+    /// `RP_GESTURE=1`) gives the engine each step's moves on that step: the
+    /// moves before a `wait=N` all on one step, and N steps on to the next.
+    #[test]
+    fn a_replayed_gesture_gives_each_step_its_moves() {
+        use realistic_physics::Move;
+        let steps = parse_replay("block2=on:wait=2:jab:step2=out:wait=3:shove=60:wait=1").unwrap();
+        assert_eq!(
+            steps,
+            vec![
+                vec![(RIGHT, Move::Block(true))],
+                vec![],
+                vec![(LEFT, Move::Jab), (RIGHT, Move::StepOut)],
+                vec![],
+                vec![],
+                vec![(LEFT, Move::Shoved(60))],
+            ]
+        );
+        assert!(parse_replay("block2=up").is_err());
     }
 
     /// An engine gesture plays both fighters: its tool and place are passed

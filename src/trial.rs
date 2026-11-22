@@ -257,6 +257,12 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
     if story {
         game.world.keep_journal();
     }
+    // `RP_GESTURE=1` prints, once the bout is over, every move each fighter
+    // gave the engine on each step, as a gesture the game's capture mode
+    // plays again step for step (`--gesture ... --replay`).
+    let record = std::env::var("RP_GESTURE").is_ok();
+    let mut gesture: Vec<String> = Vec::new();
+    let mut waited = 0;
     while clock < length && game.outcome().is_none() {
         if set_at.is_some_and(|at| clock < at && clock + dt >= at) {
             for (name, value) in &settings {
@@ -270,8 +276,20 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
         let flesh = followed.map_or(Vec::new(), |bone| {
             rp::inspect::follow_bone(&mut game.world, bone)
         });
-        game.step();
+        let moves = game.step();
         clock += dt;
+        if record {
+            if !moves.is_empty() && waited > 0 {
+                gesture.push(format!("wait={waited}"));
+                waited = 0;
+            }
+            gesture.extend(
+                moves
+                    .iter()
+                    .map(|&(fighter, made)| move_word(fighter, made)),
+            );
+            waited += 1;
+        }
         if let Some(bone) = followed {
             print_followed(&game, level, player, seed, clock, bone, &flesh);
             game.world.trace(&[]);
@@ -397,6 +415,15 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
         }
     }
     tally.outcome = game.outcome().map(|(outcome, _)| outcome);
+    if record {
+        gesture.push(format!("wait={waited}"));
+        println!(
+            "gesture of {} {} seed {seed}: {}",
+            level.name(),
+            format!("{player:?}").to_lowercase(),
+            gesture.join(":")
+        );
+    }
     if let Some(journal) = game.world.journal().filter(|_| story) {
         println!(
             "story of {} {} seed {seed} (a frame is a step, {:.4} s):",
@@ -409,6 +436,23 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
         }
     }
     tally
+}
+
+/// A move as a gesture writes it, the second fighter's with a 2 after its
+/// word: `jab`, `cross2`, `step=in`, `block2=on` (`capture.rs`).
+fn move_word(fighter: usize, made: rp::Move) -> String {
+    let who = if fighter == LEFT { "" } else { "2" };
+    let on = |held: bool| if held { "on" } else { "off" };
+    match made {
+        rp::Move::Jab => format!("jab{who}"),
+        rp::Move::Cross => format!("cross{who}"),
+        rp::Move::StepIn => format!("step{who}=in"),
+        rp::Move::StepOut => format!("step{who}=out"),
+        rp::Move::LeanBack(held) => format!("back{who}={}", on(held)),
+        rp::Move::Duck(held) => format!("duck{who}={}", on(held)),
+        rp::Move::Block(held) => format!("block{who}={}", on(held)),
+        rp::Move::Shoved(newton_seconds) => format!("shove{who}={newton_seconds}"),
+    }
 }
 
 /// Prints what each phase of the last step did to bone `bone` and the
