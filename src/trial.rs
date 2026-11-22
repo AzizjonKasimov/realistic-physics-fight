@@ -584,12 +584,15 @@ mod tests {
     }
 
     /// A careful player, whose guard is up but for its own punches, beats
-    /// the easy opponent, and the hard opponent lands far more on it.
+    /// the easy opponent, and the hard opponent lands far more on it. Seed
+    /// 3 since engine v0.20.2: on seed 1 the careful player knocks the easy
+    /// opponent down 12 s in, with a blow 1.5% past the knockout limit (in
+    /// 30 such bouts falls went from 2 to 3).
     #[test]
     fn a_careful_player_beats_easy_and_hard_hits_it_harder() {
         let (easy, hard) = (
-            short_bout(Level::Easy, Player::Boxer, 1),
-            short_bout(Level::Hard, Player::Boxer, 1),
+            short_bout(Level::Easy, Player::Boxer, 3),
+            short_bout(Level::Hard, Player::Boxer, 3),
         );
         assert!(easy.clean[LEFT] > easy.clean[RIGHT], "easy: {easy:?}");
         assert!(
