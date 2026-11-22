@@ -83,6 +83,14 @@ Every text file has Unix line endings (LF), in the repository and in every check
 
 `--gesture` (`-Gesture`) plays both fighters' moves as the engine writes them instead of a script: a random fight from the engine's `print_random_fights` (with `RP_SEED` and `RP_GESTURE=1`) plays in the game step for step, so a knockout found there can be filmed here, as long as neither fighter punches while blocking or steps past the ring's edge, which the game's rules change. Random fight 3 knocks the left fighter down on step 583 in the game, and it gets up and fights on after the count; random fight 90 knocks the left fighter out on step 159; random fight 42's knockout, which comes after punches thrown while blocking, does not happen in the game.
 
+A bout from the bout trial (`cargo test --release print_bouts -- --ignored --nocapture`) films exactly as it played: `RP_GESTURE=1` prints each bout's moves, both fighters' and the computer opponent's decisions too, on a line after `gesture of LEVEL PLAYER seed S:`, and with that text saved to a file, `--gesture @FILE --replay` gives the engine those moves on those steps, leaving the opponent and the game's rules out, so the bout plays again step for step. The same moves on a game built on another engine show what that engine does with them, and `--set NAME=VALUE` (after `--set-at STEP`, from that step on) changes an engine setting, to film a change from the same moment. Each saved frame lists any bone showing through unbroken skin and where on the screen it shows:
+
+```powershell
+$env:RP_GESTURE = "1"; $env:RP_LEVEL = "normal"; $env:RP_PLAYER = "presser"; $env:RP_BOUTS = "2"; $env:RP_SEED = "2"; $env:RP_ROUND = "60"
+cargo test --release print_bouts -- --ignored --nocapture
+.\target\release\realistic_physics_fight.exe --capture output\cross.png --gesture "@output\bout.txt" --replay --frames 3474 --level normal --rounds 1 --round-seconds 60 --break-seconds 1
+```
+
 ## License
 
 The game's code is source-available under the [PolyForm Strict License 1.0.0](LICENSES/PolyForm-Strict-1.0.0.md): you may read it and play the game for personal and other noncommercial purposes, but not change it, share copies of it, or use it commercially ([LICENSE](LICENSE)). The engine it is built on keeps its own licenses, which let people and small businesses use it free; see its repository.
