@@ -262,11 +262,14 @@ impl Parts {
         cards: true,
     };
 
-    /// The names `hide` knows, `all` besides.
+    /// The names `hide` knows, `all` besides. Only the capture, which the
+    /// browser build has none of, leaves parts out.
+    #[cfg(not(target_arch = "wasm32"))]
     pub const NAMES: [&'static str; 6] = ["title", "chips", "round", "tags", "buttons", "cards"];
 
     /// Leaves out the part called `name`, or every part for `all`; false
     /// for a name it does not know.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn hide(&mut self, name: &str) -> bool {
         let part = match name {
             "all" => {
