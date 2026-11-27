@@ -3,6 +3,10 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.7.4 (2026-11-27)
+
+- Both fighters' strength bars are now the same length, so a full bar looks the same under each fighter. Before, each bar was as wide as the name above it, so the bar under YOU looked shorter than the one under OPPONENT, even when both were full.
+
 ## v0.7.3 (2026-11-27)
 
 - Punches sound like punches: each one as hard as the fist was fast, a sharp smack on the head, a deeper thump on the body, and a muffled pat on a guarding arm. Before, every punch played the same soft hammer thud.

@@ -770,25 +770,40 @@ struct Tag {
 const STAMINA_HEIGHT: f32 = 5.0;
 const STAMINA_GAP: f32 = 3.0;
 
+/// Who plays `fighter`, as its tag names it, and the tag's colour.
+fn tag_name(game: &Game, fighter: usize, palette: &Palette) -> (&'static str, Color) {
+    match fighter {
+        LEFT => ("YOU", palette.tool_accent),
+        _ if game.second_player_plays() => ("PLAYER 2", palette.hud_text),
+        _ => ("OPPONENT", OPPONENT),
+    }
+}
+
 /// A tag over each fighter's head: who plays it, and under it a bar of how
 /// much strength the fighter's arms have left, which punching flat out
-/// wears down and resting brings back (the engine's `fatigue.rs`). Over two
+/// wears down and resting brings back (the engine's `fatigue.rs`). Both tags
+/// are as wide as the longer name, its own centred in it, so both bars are
+/// the same length and a full bar looks the same under either fighter: sized
+/// to its own name, YOU's bar was half as long as OPPONENT's and looked
+/// weaker when both were fresh (the user's report, 2026-11-27). Over two
 /// fighters standing close, as on a phone where they are drawn small, the
 /// two tags would overlap: each moves aside by half as much as they would.
 fn draw_tags(game: &Game, view: rp::View, palette: &Palette) {
     let size = 16.0;
+    let w = [LEFT, RIGHT]
+        .map(|fighter| {
+            measure_text(tag_name(game, fighter, palette).0, None, size as u16, 1.0).width
+        })
+        .into_iter()
+        .fold(0.0, f32::max)
+        + 18.0;
     let mut tags: Vec<Tag> = Vec::new();
     for fighter in [LEFT, RIGHT] {
         let Some(top) = head_top(&game.world, fighter) else {
             continue;
         };
         let at = view.to_screen(top);
-        let (text, accent) = match fighter {
-            LEFT => ("YOU", palette.tool_accent),
-            _ if game.second_player_plays() => ("PLAYER 2", palette.hud_text),
-            _ => ("OPPONENT", OPPONENT),
-        };
-        let w = measure_text(text, None, size as u16, 1.0).width + 18.0;
+        let (text, accent) = tag_name(game, fighter, palette);
         let stamina = game
             .world
             .fighter_stamina(fighter)
@@ -813,9 +828,10 @@ fn draw_tags(game: &Game, view: rp::View, palette: &Palette) {
     for tag in &tags {
         draw_rectangle(tag.x, tag.y, tag.w, TAG_HEIGHT, palette.hud_back);
         draw_rectangle_lines(tag.x, tag.y, tag.w, TAG_HEIGHT, 1.5, tag.accent);
+        let text_w = measure_text(tag.text, None, size as u16, 1.0).width;
         draw_text(
             tag.text,
-            tag.x + 9.0,
+            tag.x + (tag.w - text_w) * 0.5,
             tag.y + TAG_HEIGHT * 0.5 + 5.5,
             size,
             tag.accent,
