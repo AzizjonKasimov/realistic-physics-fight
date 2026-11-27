@@ -3,6 +3,11 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.7.3 (2026-11-27)
+
+- Punches sound like punches: each one as hard as the fist was fast, a sharp smack on the head, a deeper thump on the body, and a muffled pat on a guarding arm. Before, every punch played the same soft hammer thud.
+- A punch whooshes as it sets off, and a fighter who falls thuds as its body reaches the floor.
+
 ## v0.7.2 (2026-11-22)
 
 - Punches landing on the jaw no longer tear the flesh of the punching hand off its bone, which after many punches let the hand's bone show through the knuckles.
