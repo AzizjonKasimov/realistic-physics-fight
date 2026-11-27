@@ -32,6 +32,21 @@
 //! --sandbox         show the Sandbox button, as the browser version does
 //! --pad KIND        show a game controller's buttons, as when the player
 //!                   uses one: playstation, xbox, or other
+//! --hide PARTS      leave parts of the screen around the fight out, by
+//!                   name, separated by commas: title (the game's and the
+//!                   engine's versions), chips (the buttons along the top),
+//!                   round (the round, its clock, and the clean punches),
+//!                   tags (who plays each fighter, and its stamina bar),
+//!                   buttons (the fighter's buttons along the bottom and
+//!                   the second player's keys), cards (between rounds, the
+//!                   count, the end), or all; for films with captions of
+//!                   their own, such as the YouTube Shorts
+//! --floor Y         stand the fighters on the line Y pixels down the
+//!                   window, in place of just above their buttons
+//! --sound FILE      also write the game's sound for the play to FILE, a
+//!                   WAV: what the game plays for each step, heard as the
+//!                   game hears it and mixed as the game mixes it, one
+//!                   step's time a step
 //! ```
 //!
 //! Script steps: `wait=N` lets N steps pass. A fighter's move is its name
@@ -95,6 +110,12 @@ pub struct Request {
     /// Engine settings to change (`--set`), each with how many steps are
     /// played before it changes (`--set-at`), none from the start.
     settings: Vec<(Option<usize>, String, String)>,
+    /// The parts of the screen around the fight that are drawn (`--hide`).
+    parts: hud::Parts,
+    /// The line the fighters stand on, in window pixels (`--floor`).
+    floor: Option<f32>,
+    /// Where the game's sound for the play goes (`--sound`).
+    sound: Option<PathBuf>,
 }
 
 /// One step of a capture's script.
@@ -181,6 +202,31 @@ pub fn request() -> Option<Request> {
         round_seconds: seconds("--round-seconds", defaults.round_seconds),
         break_seconds: seconds("--break-seconds", defaults.break_seconds),
     };
+    let mut parts = hud::Parts::ALL;
+    if let Some(names) = value(&args, "--hide") {
+        for name in names
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        {
+            if !parts.hide(name) {
+                fail(&format!(
+                    "--hide knows {}, and all, not `{name}`",
+                    hud::Parts::NAMES.join(", ")
+                ));
+            }
+        }
+    }
+    let floor = value(&args, "--floor").map(|text| {
+        text.parse::<f32>()
+            .ok()
+            .filter(|y| *y > 0.0)
+            .unwrap_or_else(|| {
+                fail(&format!(
+                    "--floor wants pixels down the window, not `{text}`"
+                ))
+            })
+    });
     Some(Request {
         path,
         script,
@@ -194,6 +240,9 @@ pub fn request() -> Option<Request> {
         pad,
         replay,
         settings: settings(&args),
+        parts,
+        floor,
+        sound: value(&args, "--sound").map(PathBuf::from),
     })
 }
 
@@ -422,6 +471,18 @@ pub async fn run(request: Request) {
     let mut shown: Vec<Button> = Vec::new();
     let mut holds = [[false; 3]; 2];
     let mut second_player = false;
+    // The game hears the world after each step and mixes it as it plays it
+    // (`main.rs`: `Game::advance` and `Player`), one step's time a step.
+    let bank = request
+        .sound
+        .as_ref()
+        .map(|_| realistic_physics::sound::SoundBank::render());
+    let mut sound = bank.as_ref().map(|bank| {
+        (
+            realistic_physics::sound::Foley::new(),
+            realistic_physics::sound::Mixdown::new(bank, game.world.materials().fixed_dt),
+        )
+    });
     for frame in 0..frames {
         for (_, name, value) in request
             .settings
@@ -464,6 +525,9 @@ pub async fn run(request: Request) {
             None => {
                 game.step();
             }
+        }
+        if let Some((foley, mix)) = sound.as_mut() {
+            mix.step(&foley.hear(&game.world));
         }
         let side = |fighter: usize| if fighter == LEFT { "left" } else { "right" };
         // Every punch that landed and on what, numbered as the saved frames
@@ -524,13 +588,18 @@ pub async fn run(request: Request) {
             }
         }
     }
+    if let (Some(path), Some((_, mix))) = (&request.sound, sound) {
+        std::fs::write(path, realistic_physics::sound::wav_bytes(&mix.finish()))
+            .unwrap_or_else(|error| fail(&format!("cannot write {}: {error}", path.display())));
+        println!("wrote {}", path.display());
+    }
     save(&game, &request, &shown, None).await;
 }
 
-/// Draws the game as it is and saves the screen; `step` names a frame saved
-/// on the way.
-async fn save(game: &Game, request: &Request, held: &[Button], step: Option<usize>) {
-    let layout = Layout::new(
+/// The window's layout as the capture asks for it: the fighters standing on
+/// `--floor` where it is given.
+fn layout(request: &Request) -> Layout {
+    let mut layout = Layout::new(
         screen_width(),
         screen_height(),
         request.touch,
@@ -540,9 +609,19 @@ async fn save(game: &Game, request: &Request, held: &[Button], step: Option<usiz
             connected: request.pad,
         },
     );
-    hud::draw(game, &layout, held);
+    if let Some(floor) = request.floor {
+        layout.bottom = floor;
+    }
+    layout
+}
+
+/// Draws the game as it is and saves the screen; `step` names a frame saved
+/// on the way.
+async fn save(game: &Game, request: &Request, held: &[Button], step: Option<usize>) {
+    let layout = layout(request);
+    hud::draw_parts(game, &layout, held, request.parts);
     next_frame().await;
-    hud::draw(game, &layout, held);
+    hud::draw_parts(game, &layout, held, request.parts);
     let path = step_path(&request.path, step);
     // Each bone showing through unbroken skin, and where on the screen.
     let view = layout.view(&game.camera);

@@ -81,6 +81,12 @@ Every text file has Unix line endings (LF), in the repository and in every check
 
 `-From N` starts the film at step N, `-Size 844x390 -Touch` films a phone held sideways, `-Level`, `-Rounds`, `-RoundSeconds`, and `-BreakSeconds` pass the capture's options, and `-SkipBuild` uses the game already built.
 
+For a film with captions of its own, such as a YouTube Short (the video toolkit's `short.py` films the game this way), `--hide` leaves parts of the screen around the fight out by name (`title`, `chips`, `round`, `tags`, `buttons`, `cards`, or `all`), `--floor Y` stands the fighters on the line `Y` pixels down the window instead of just above their buttons, and `--sound FILE` also writes the game's sound for the play, heard and mixed as the game plays it, a WAV in time with the saved frames:
+
+```powershell
+.\target\release\realistic_physics_fight.exe --capture output\short.png --size 576x1024 --hide all --floor 800 --sound output\short.wav --every 1 --script "wait=40:in1:wait=40:cross1:wait=60"
+```
+
 `--gesture` (`-Gesture`) plays both fighters' moves as the engine writes them instead of a script: a random fight from the engine's `print_random_fights` (with `RP_SEED` and `RP_GESTURE=1`) plays in the game step for step, so a knockout found there can be filmed here, as long as neither fighter punches while blocking or steps past the ring's edge, which the game's rules change. Random fight 3 knocks the left fighter down on step 583 in the game, and it gets up and fights on after the count; random fight 90 knocks the left fighter out on step 159; random fight 42's knockout, which comes after punches thrown while blocking, does not happen in the game.
 
 A bout from the bout trial (`cargo test --release print_bouts -- --ignored --nocapture`) films exactly as it played: `RP_GESTURE=1` prints each bout's moves, both fighters' and the computer opponent's decisions too, on a line after `gesture of LEVEL PLAYER seed S:`, and with that text saved to a file, `--gesture @FILE --replay` gives the engine those moves on those steps, leaving the opponent and the game's rules out, so the bout plays again step for step. The same moves on a game built on another engine show what that engine does with them, and `--set NAME=VALUE` (after `--set-at STEP`, from that step on) changes an engine setting, to film a change from the same moment. Each saved frame lists any bone showing through unbroken skin and where on the screen it shows:

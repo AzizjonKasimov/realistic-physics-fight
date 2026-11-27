@@ -229,9 +229,79 @@ fn fighter_buttons(width: f32, bottom: f32, touch: bool) -> Vec<(Button, Rect)> 
     ]
 }
 
+/// The parts of the screen around the fight, each of which a capture can
+/// leave out (`--hide`, `capture.rs`), so a film shows the fight with only
+/// what it needs: a video's own captions where the buttons along the top
+/// would be, or the fighters' stamina bars without the keys.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Parts {
+    /// The game's name and version, and the engine's, at the top left.
+    pub title: bool,
+    /// The buttons along the top: the level, pause, restart, sound, and
+    /// the sandbox.
+    pub chips: bool,
+    /// The round, its clock, and each fighter's clean punches.
+    pub round: bool,
+    /// The tag over each fighter, with its stamina bar.
+    pub tags: bool,
+    /// The fighter's buttons along the bottom, and the second player's
+    /// keys between them.
+    pub buttons: bool,
+    /// The cards between rounds and at the end, the count, and the pause.
+    pub cards: bool,
+}
+
+impl Parts {
+    /// Everything, as the game draws it.
+    pub const ALL: Parts = Parts {
+        title: true,
+        chips: true,
+        round: true,
+        tags: true,
+        buttons: true,
+        cards: true,
+    };
+
+    /// The names `hide` knows, `all` besides.
+    pub const NAMES: [&'static str; 6] = ["title", "chips", "round", "tags", "buttons", "cards"];
+
+    /// Leaves out the part called `name`, or every part for `all`; false
+    /// for a name it does not know.
+    pub fn hide(&mut self, name: &str) -> bool {
+        let part = match name {
+            "all" => {
+                *self = Parts {
+                    title: false,
+                    chips: false,
+                    round: false,
+                    tags: false,
+                    buttons: false,
+                    cards: false,
+                };
+                return true;
+            }
+            "title" => &mut self.title,
+            "chips" => &mut self.chips,
+            "round" => &mut self.round,
+            "tags" => &mut self.tags,
+            "buttons" => &mut self.buttons,
+            "cards" => &mut self.cards,
+            _ => return false,
+        };
+        *part = false;
+        true
+    }
+}
+
 /// Draws the fight and everything around it, with the buttons in `held`
 /// drawn pressed.
 pub fn draw(game: &Game, layout: &Layout, held: &[Button]) {
+    draw_parts(game, layout, held, Parts::ALL);
+}
+
+/// Draws the fight and the `parts` of the screen around it, with the
+/// buttons in `held` drawn pressed.
+pub fn draw_parts(game: &Game, layout: &Layout, held: &[Button], parts: Parts) {
     cache_letters();
     let palette = Palette::default();
     let view = layout.view(&game.camera);
@@ -263,19 +333,33 @@ pub fn draw(game: &Game, layout: &Layout, held: &[Button]) {
     set_default_camera();
     // A card between rounds, during a count, or at the end stands where the
     // tags are.
-    let carded = matches!(game.bout.stage(), Stage::Break(_))
-        || game.bout.count().is_some()
-        || game.outcome().is_some();
-    if !carded {
+    let carded = parts.cards
+        && (matches!(game.bout.stage(), Stage::Break(_))
+            || game.bout.count().is_some()
+            || game.outcome().is_some());
+    if parts.tags && !carded {
         draw_tags(game, view, &palette);
     }
-    draw_title(layout, &palette);
-    draw_round(game, layout, &palette);
-    for &(button, rect) in &layout.buttons {
-        draw_button(game, layout, button, rect, held.contains(&button), &palette);
+    if parts.title {
+        draw_title(layout, &palette);
     }
-    if !layout.touch {
+    if parts.round {
+        draw_round(game, layout, &palette);
+    }
+    for &(button, rect) in &layout.buttons {
+        let shown = match button {
+            Button::Act(..) | Button::Hold(..) => parts.buttons,
+            _ => parts.chips,
+        };
+        if shown {
+            draw_button(game, layout, button, rect, held.contains(&button), &palette);
+        }
+    }
+    if !layout.touch && parts.buttons {
         draw_second_players_keys(layout, &palette);
+    }
+    if !parts.cards {
+        return;
     }
     if let Stage::Break(round) = game.bout.stage() {
         draw_break(game, layout, round, &palette);
@@ -1153,6 +1237,31 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A capture leaves out the parts it names, every part for `all`, and
+    /// refuses a name it does not know.
+    #[test]
+    fn a_capture_hides_the_parts_it_names() {
+        let mut parts = Parts::ALL;
+        assert!(parts.hide("buttons") && parts.hide("chips"));
+        assert_eq!(
+            parts,
+            Parts {
+                buttons: false,
+                chips: false,
+                ..Parts::ALL
+            }
+        );
+        assert!(!parts.hide("keys"));
+        for name in Parts::NAMES {
+            let mut alone = Parts::ALL;
+            assert!(alone.hide(name), "`{name}` is not a part");
+            assert_ne!(alone, Parts::ALL);
+        }
+        assert!(parts.hide("all"));
+        assert!(!(parts.title || parts.chips || parts.round || parts.tags));
+        assert!(!(parts.buttons || parts.cards));
     }
 
     /// On a wide screen the fighters are as tall as fits whatever room the
