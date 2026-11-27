@@ -76,6 +76,12 @@
 //! the game is built on, and the same moves on another engine show what
 //! that engine does with them. Every saved frame names each bone showing
 //! through unbroken skin there and where on the screen it shows.
+//!
+//! Besides each punch that lands, each count, and the ending, the capture
+//! prints every move either fighter sets off or lets go of, the computer
+//! opponent's too, on its step (`step 212: the right fighter leans back`),
+//! to find the moments worth filming: it leans back as the other steps in,
+//! counters as the other's arm comes back, blocks the second punch.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -520,6 +526,7 @@ pub async fn run(request: Request) {
         }
         let ended = game.outcome().is_some();
         let counting = game.bout.count().is_some();
+        let doing_before = [LEFT, RIGHT].map(|fighter| game.world.fighter_doing(fighter));
         match &request.replay {
             Some(replay) => game.step_moves(replay.get(frame).map_or(&[][..], Vec::as_slice)),
             None => {
@@ -530,6 +537,18 @@ pub async fn run(request: Request) {
             mix.step(&foley.hear(&game.world));
         }
         let side = |fighter: usize| if fighter == LEFT { "left" } else { "right" };
+        // Each move either fighter sets off or lets go of, the computer
+        // opponent's too, as the screen shows them, to find the moments a
+        // film shows (it leans back as the other steps in, counters, blocks).
+        for fighter in [LEFT, RIGHT] {
+            if let (Some(before), Some(now)) =
+                (doing_before[fighter], game.world.fighter_doing(fighter))
+            {
+                for change in moves_between(&before, &now) {
+                    println!("step {}: the {} fighter {change}", frame + 1, side(fighter));
+                }
+            }
+        }
         // Every punch that landed and on what, numbered as the saved frames
         // are, to find the moments worth filming slowly.
         for punch in game.world.landed_punches() {
@@ -659,6 +678,57 @@ async fn save(game: &Game, request: &Request, held: &[Button], step: Option<usiz
     shot.export_png(&path.to_string_lossy());
     println!("wrote {}", path.display());
     next_frame().await;
+}
+
+/// What a fighter set off or let go of between two of its read-outs
+/// (`World::fighter_doing`), in words: a punch thrown (a younger punch than
+/// before is a new one), a step taken, and a lean back, a duck, or a block
+/// held or let go, and going down or standing again.
+fn moves_between(before: &realistic_physics::Doing, now: &realistic_physics::Doing) -> Vec<String> {
+    let mut moves = Vec::new();
+    if let Some(punch) = now.punch {
+        if before.punch.map_or(true, |was| punch.age < was.age) {
+            let target = if punch.to_body { " to the body" } else { "" };
+            moves.push(format!("throws a {:?}{target}", punch.kind));
+        }
+    }
+    if let Some(step) = now.step {
+        if before.step.map_or(true, |was| step.progress < was.progress) {
+            let way = if step.forward { "in" } else { "out" };
+            let catching = if step.catching {
+                ", catching itself"
+            } else {
+                ""
+            };
+            moves.push(format!("steps {way}{catching}"));
+        }
+    }
+    for (held, was, starts, stops) in [
+        (
+            now.leaning,
+            before.leaning,
+            "leans back",
+            "comes up from leaning back",
+        ),
+        (
+            now.ducking,
+            before.ducking,
+            "ducks",
+            "comes up from the duck",
+        ),
+        (
+            now.blocking,
+            before.blocking,
+            "blocks",
+            "lets go of the block",
+        ),
+        (now.fallen, before.fallen, "goes down", "stands again"),
+    ] {
+        if held != was {
+            moves.push((if held { starts } else { stops }).to_string());
+        }
+    }
+    moves
 }
 
 /// OUT.png, or OUT-0012.png for a frame saved on the way.
