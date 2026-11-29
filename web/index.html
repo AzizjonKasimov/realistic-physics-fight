@@ -380,7 +380,7 @@
 
     miniquad_add_plugin({
       name: "fight",
-      version: 3,
+      version: 4,
       register_plugin: function (importObject) {
         // The game tells the page what players do, each once, for the
         // site's visit counts. Defined here rather than in analytics.js, so
@@ -414,6 +414,17 @@
         // Which fighter each controller plays, for checks.
         importObject.env.fight_pads_seen = function (ptr, len) {
           window.__fightPads = JSON.parse(UTF8ToString(ptr, len));
+        };
+        // A fine clock for the game to time a frame's parts with, and how
+        // each frame went: the fight's steps it ran, how long they took,
+        // and how long drawing took, in milliseconds, for ?stats.
+        importObject.env.fight_now = function () {
+          return performance.now();
+        };
+        importObject.env.fight_frame = function (steps, steppingMs, drawingMs) {
+          if (window.__fightFrame) {
+            window.__fightFrame(steps, steppingMs, drawingMs);
+          }
         };
       }
     });
@@ -882,10 +893,22 @@
       const samples = [];
       let frames = 0;
       let windowStart = null;
-      window.__perf = { fps: 0, avgMs: 0, p95Ms: 0, maxMs: 0 };
+      // What the game said of this second's frames (fight_frame): the
+      // steps run and the milliseconds spent stepping and drawing.
+      let steps = 0;
+      let steppingMs = 0;
+      let drawingMs = 0;
+      window.__perf = { fps: 0, avgMs: 0, p95Ms: 0, maxMs: 0, stepMs: 0, drawMs: 0, stepsPerFrame: 0 };
       window.__perfHistory = [];
       perf.hidden = false;
       perf.textContent = "waiting for frames…";
+      window.__fightFrame = function (stepped, stepping, drawing) {
+        steps += stepped;
+        steppingMs += stepping;
+        drawingMs += drawing;
+        // The last frame's, for checks that time each frame themselves.
+        window.__fightLastFrame = [stepped, stepping, drawing];
+      };
 
       // gl.js schedules every frame through requestAnimationFrame, so timing
       // the callback measures input, simulation and drawing for one frame.
@@ -904,20 +927,30 @@
             const avg = samples.reduce(function (sum, value) { return sum + value; }, 0) / samples.length;
             const p95 = samples[Math.min(samples.length - 1, Math.floor(samples.length * 0.95))];
             const max = samples[samples.length - 1];
+            // A step's time, and drawing's time a frame.
+            const stepMs = steps > 0 ? steppingMs / steps : 0;
+            const drawMs = drawingMs / frames;
             window.__perf = {
               fps: Math.round((frames * 1000) / (end - windowStart)),
               avgMs: Number(avg.toFixed(2)),
               p95Ms: Number(p95.toFixed(2)),
-              maxMs: Number(max.toFixed(2))
+              maxMs: Number(max.toFixed(2)),
+              stepMs: Number(stepMs.toFixed(2)),
+              drawMs: Number(drawMs.toFixed(2)),
+              stepsPerFrame: Number((steps / frames).toFixed(2))
             };
             window.__perfHistory.push(window.__perf);
             if (window.__perfHistory.length > 300) {
               window.__perfHistory.shift();
             }
             perf.textContent = window.__perf.fps + " fps · frame " + avg.toFixed(1) +
-              " ms (p95 " + p95.toFixed(1) + ", max " + max.toFixed(1) + ")";
+              " ms (p95 " + p95.toFixed(1) + ", max " + max.toFixed(1) + ") · step " +
+              stepMs.toFixed(1) + " ms × " + (steps / frames).toFixed(1) + " · draw " + drawMs.toFixed(1) + " ms";
             samples.length = 0;
             frames = 0;
+            steps = 0;
+            steppingMs = 0;
+            drawingMs = 0;
             windowStart = end;
           }
         });

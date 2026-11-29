@@ -20,6 +20,7 @@ mod game;
 mod glyphs;
 mod hud;
 mod opponent;
+mod pacing;
 mod pads;
 mod page;
 #[cfg(test)]
@@ -102,12 +103,17 @@ async fn run() {
             pads_shown = Some(pads_now);
         }
         apply(&mut game, &intents);
-        game.advance(dt, |world| sound.hear(world));
+        let began = page::now_ms();
+        let steps = game.advance(dt, |world| sound.hear(world));
+        let stepped = page::now_ms();
         rumble(&mut game, &controls);
         sound.play(dt as f32, game.muted, game.running);
         game.blend();
         hud::draw(&game, &layout, controls.held());
         game.restore();
+        let drawn = page::now_ms();
+        game.worked((drawn - began) / 1000.0);
+        page::frame_spent(steps, stepped - began, drawn - stepped);
         next_frame().await;
     }
 }

@@ -26,6 +26,14 @@
 //! their ranges and the limbs pressing on it; and `RP_STORY=1` prints every
 //! injury the engine's rules decided in each bout, frame by frame
 //! (`rp::inspect::story`).
+//!
+//! To see whether a long fight gets slower: `RP_COST=S` prints, every S
+//! seconds of the bout's clock, how long the game's steps took natively (on
+//! average and the slowest), the engine's phases that took longest, and
+//! what the world holds then (points, springs and those torn, blood drops,
+//! stains, trails, wounds). Time one bout alone (`RP_LEVEL`, `RP_PLAYER`,
+//! `RP_SEED` with `RP_BOUTS` at least that seed), on a quiet PC, since the
+//! bouts otherwise all play at once and share the memory.
 
 use realistic_physics as rp;
 
@@ -263,6 +271,10 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
     let record = std::env::var("RP_GESTURE").is_ok();
     let mut gesture: Vec<String> = Vec::new();
     let mut waited = 0;
+    let mut cost = Cost::from_env();
+    if cost.is_some() {
+        game.world.time_phases(Some(clock_ms));
+    }
     while clock < length && game.outcome().is_none() {
         if set_at.is_some_and(|at| clock < at && clock + dt >= at) {
             for (name, value) in &settings {
@@ -276,8 +288,12 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
         let flesh = followed.map_or(Vec::new(), |bone| {
             rp::inspect::follow_bone(&mut game.world, bone)
         });
+        let started = cost.as_ref().map(|_| clock_ms());
         let moves = game.step();
         clock += dt;
+        if let (Some(cost), Some(started)) = (cost.as_mut(), started) {
+            cost.stepped(&mut game, level, player, seed, clock, clock_ms() - started);
+        }
         if record {
             if !moves.is_empty() && waited > 0 {
                 gesture.push(format!("wait={waited}"));
@@ -436,6 +452,121 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
         }
     }
     tally
+}
+
+/// Milliseconds since the trial first read the clock, for timing steps and
+/// the engine's phases (`rp::World::time_phases`).
+fn clock_ms() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64()
+        * 1000.0
+}
+
+/// `RP_COST=S`: how long a bout's steps take, every S seconds of its clock,
+/// and what the world holds then (the module's doc).
+struct Cost {
+    every: f64,
+    next: f64,
+    steps: u32,
+    total_ms: f64,
+    slowest_ms: f64,
+}
+
+impl Cost {
+    fn from_env() -> Option<Cost> {
+        let every = std::env::var("RP_COST").ok()?.parse::<f64>().ok()?;
+        Some(Cost {
+            every,
+            next: every,
+            steps: 0,
+            total_ms: 0.0,
+            slowest_ms: 0.0,
+        })
+    }
+
+    /// A step that took `ms` ended at `clock`; once S seconds are up, prints
+    /// them and starts the next.
+    fn stepped(
+        &mut self,
+        game: &mut Game,
+        level: Level,
+        player: Player,
+        seed: u64,
+        clock: f64,
+        ms: f64,
+    ) {
+        self.steps += 1;
+        self.total_ms += ms;
+        self.slowest_ms = self.slowest_ms.max(ms);
+        if clock + 1e-9 < self.next {
+            return;
+        }
+        let world = &game.world;
+        let stage = match game.bout.stage() {
+            bout::Stage::Round(round) if game.bout.count().is_some() => format!("count r{round}"),
+            bout::Stage::Round(round) => format!("round {round}"),
+            bout::Stage::Break(round) => format!("rest {round}"),
+            bout::Stage::Over(_) => "over".to_string(),
+        };
+        let torn = world
+            .springs()
+            .iter()
+            .filter(|spring| spring.broken)
+            .count();
+        let drops = world
+            .fluids()
+            .iter()
+            .filter(|drop| drop.life > 0.0 && drop.volume > 0.0)
+            .count();
+        let stains = world
+            .blood_stains()
+            .iter()
+            .filter(|stain| stain.volume > 0.0)
+            .count();
+        let bleeding = world.wounds().iter().filter(|wound| wound.active).count();
+        let times = world.phase_times();
+        let steps = times.steps.max(1) as f64;
+        let mut phases: Vec<(&str, f64)> = times
+            .phases
+            .iter()
+            .map(|phase| (phase.name, phase.total_ms / steps))
+            .collect();
+        phases.sort_by(|a, b| b.1.total_cmp(&a.1));
+        // `RP_COST_PHASES=N` lists the N slowest phases rather than 6.
+        let listed = std::env::var("RP_COST_PHASES")
+            .ok()
+            .and_then(|count| count.parse().ok())
+            .unwrap_or(6);
+        let phases: Vec<String> = phases
+            .iter()
+            .take(listed)
+            .map(|(name, ms)| format!("{name} {ms:.2}"))
+            .collect();
+        println!(
+            "{} {} seed {seed} {clock:5.0}s {stage:<8} step {:.2} ms (slowest {:.1}); points {} springs {} torn {torn} drops {drops} stains {stains} trails {} wounds {} ({bleeding} bleeding); fallen {}{}; tired P {:.2} O {:.2}; slowest phases {}",
+            level.name(),
+            format!("{player:?}").to_lowercase(),
+            self.total_ms / f64::from(self.steps),
+            self.slowest_ms,
+            world.points().len(),
+            world.springs().len(),
+            world.blood_trails().len(),
+            world.wounds().len(),
+            u8::from(world.fighter_fallen(LEFT)),
+            u8::from(world.fighter_fallen(RIGHT)),
+            game.tiredness(LEFT),
+            game.tiredness(RIGHT),
+            phases.join(", "),
+        );
+        self.next += self.every;
+        self.steps = 0;
+        self.total_ms = 0.0;
+        self.slowest_ms = 0.0;
+        game.world.time_phases(Some(clock_ms));
+    }
 }
 
 /// A move as a gesture writes it, the second fighter's with a 2 after its

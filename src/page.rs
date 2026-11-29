@@ -5,10 +5,11 @@
 //! (`window.__fightButtons`); the opponent's level the player chose on the
 //! start card; the game controllers connected, read each frame from the
 //! browser's Gamepad API, and their rumble; and which fighter each
-//! controller plays (`window.__fightPads`), for checks. The page provides
-//! all of these through its `fight` gl.js plugin. The desktop game has no
-//! page: it counts nothing, has no sandbox to go back to, starts at the
-//! normal level, and reads no controllers.
+//! controller plays (`window.__fightPads`), for checks; and how long each
+//! frame spent on the fight's steps and on drawing, which the page's `?stats`
+//! shows. The page provides all of these through its `fight` gl.js plugin.
+//! The desktop game has no page: it counts nothing, has no sandbox to go
+//! back to, starts at the normal level, and reads no controllers.
 
 use std::sync::atomic::{AtomicU16, Ordering};
 
@@ -98,6 +99,20 @@ pub fn chosen_level() -> Level {
     Level::from_index(platform::level()).unwrap_or(Level::Normal)
 }
 
+/// A clock in milliseconds, as fine as the page's `performance.now()`, for
+/// timing the parts of a frame.
+pub fn now_ms() -> f64 {
+    platform::now_ms()
+}
+
+/// Tells the page how a frame went: the fight's steps it ran and how long
+/// they took, and how long drawing took, in milliseconds. The page's
+/// `?stats` shows them each second beside the whole frame's time, which
+/// also holds handing the drawing to the browser.
+pub fn frame_spent(steps: u32, stepping_ms: f64, drawing_ms: f64) {
+    platform::frame_spent(steps, stepping_ms, drawing_ms);
+}
+
 /// The most controllers the page reports at once.
 const MOST_PADS: usize = 8;
 
@@ -183,6 +198,8 @@ mod platform {
         fn fight_pads(records: *mut u8, most: u32) -> u32;
         fn fight_rumble(slot: u32, strong: f32, weak: f32, ms: u32);
         fn fight_pads_seen(json: *const u8, len: usize);
+        fn fight_now() -> f64;
+        fn fight_frame(steps: u32, stepping_ms: f64, drawing_ms: f64);
     }
 
     /// Fills `records` with a record (`pads::RECORD` bytes) for each
@@ -210,6 +227,17 @@ mod platform {
         unsafe { fight_level() as usize }
     }
 
+    pub fn now_ms() -> f64 {
+        // SAFETY: the page provides this through its `fight` gl.js plugin;
+        // it takes nothing and returns a number.
+        unsafe { fight_now() }
+    }
+
+    pub fn frame_spent(steps: u32, stepping_ms: f64, drawing_ms: f64) {
+        // SAFETY: as `now_ms`; it takes numbers only.
+        unsafe { fight_frame(steps, stepping_ms, drawing_ms) }
+    }
+
     pub fn buttons(json: &str) {
         // SAFETY: as `event`.
         unsafe { fight_buttons(json.as_ptr(), json.len()) }
@@ -228,10 +256,10 @@ mod platform {
 
     /// gl.js checks the page's `fight` plugin version against this: 2 since
     /// the page tells the game the opponent's level, 3 since it reads the
-    /// game controllers.
+    /// game controllers, 4 since the game tells it how each frame went.
     #[no_mangle]
     pub extern "C" fn fight_crate_version() -> u32 {
-        3
+        4
     }
 }
 
@@ -240,6 +268,17 @@ mod platform {
     pub fn level() -> usize {
         1
     }
+
+    pub fn now_ms() -> f64 {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_secs_f64()
+            * 1000.0
+    }
+
+    pub fn frame_spent(_steps: u32, _stepping_ms: f64, _drawing_ms: f64) {}
 
     pub fn pads(_records: &mut [u8]) -> usize {
         0

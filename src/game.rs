@@ -22,6 +22,7 @@ use crate::bout::{self, Bell, Bout, Outcome, Rules};
 use crate::camera::Camera;
 use crate::controls::{Act, Hold};
 use crate::opponent::{Itself, Level, Opponent, Sight};
+use crate::pacing::Pacing;
 use crate::page::{self, Moment};
 
 /// The fighter standing on the left, whom a player alone plays.
@@ -82,8 +83,8 @@ pub struct Game {
     /// while a frame draws it between the two.
     earlier: rp::MotionSnapshot,
     actual: rp::MotionSnapshot,
-    /// Time this frame's steps have not covered yet, in seconds.
-    accumulator: f64,
+    /// How many steps each frame runs (`pacing.rs`).
+    pacing: Pacing,
     pub running: bool,
     /// The sound is switched off.
     pub muted: bool,
@@ -116,9 +117,18 @@ pub struct Game {
 
 impl Game {
     /// Two fighters ready to fight a bout against an opponent of `level`,
-    /// its decisions following from `seed`.
+    /// its decisions following from `seed`. The engine keeps its solver's
+    /// work from each substep's first pass for the others
+    /// (`reuse_soft_work`): the same fight to the last bit, each step about
+    /// a sixth quicker for one fight played alone, as here. The bout trial
+    /// plays its many bouts at once without it, where the work kept would
+    /// crowd the memory they share.
     pub fn new(seed: u64, level: Level) -> Game {
-        Game::with(seed, level, Rules::default(), rp::Materials::default())
+        let materials = rp::Materials {
+            reuse_soft_work: true,
+            ..rp::Materials::default()
+        };
+        Game::with(seed, level, Rules::default(), materials)
     }
 
     /// A fight of `rules` on the engine's settings `materials`: for tests
@@ -135,7 +145,7 @@ impl Game {
             world,
             earlier,
             actual: rp::MotionSnapshot::default(),
-            accumulator: 0.0,
+            pacing: Pacing::default(),
             running: true,
             muted: false,
             acts: [[false; 4]; 2],
@@ -289,19 +299,26 @@ impl Game {
         out + STEP <= RING_HALF
     }
 
-    /// Runs the simulation steps `frame_dt` seconds cover, each at the
-    /// engine's fixed step, `hear` hearing each.
-    pub fn advance(&mut self, frame_dt: f64, mut hear: impl FnMut(&rp::World)) {
+    /// Runs the simulation steps a frame `frame_dt` seconds long brings,
+    /// each at the engine's fixed step, `hear` hearing each, and returns how
+    /// many it ran (`pacing.rs`).
+    pub fn advance(&mut self, frame_dt: f64, mut hear: impl FnMut(&rp::World)) -> u32 {
         if !self.running {
-            return;
+            return 0;
         }
-        self.accumulator += frame_dt;
-        let fixed_dt = self.world.materials().fixed_dt;
-        while self.accumulator >= fixed_dt {
+        let steps = self.pacing.steps(frame_dt, self.world.materials().fixed_dt);
+        for _ in 0..steps {
             self.step();
             hear(&self.world);
-            self.accumulator -= fixed_dt;
         }
+        steps
+    }
+
+    /// Tells the frames' pacing how long this frame's work took, its steps
+    /// and drawing, in seconds: whether frames have time to spare decides how
+    /// many steps the next may run (`pacing.rs`).
+    pub fn worked(&mut self, seconds: f64) {
+        self.pacing.worked(seconds);
     }
 
     /// What the computer opponent sees of the fight now: how far apart the
@@ -522,7 +539,7 @@ impl Game {
     /// steps, so it moves as smoothly as the screen refreshes; `restore`
     /// puts it back before the world steps again.
     pub fn blend(&mut self) {
-        let alpha = self.accumulator / self.world.materials().fixed_dt;
+        let alpha = self.pacing.between(self.world.materials().fixed_dt);
         self.world
             .blend_motion(&self.earlier, alpha, &mut self.actual);
     }

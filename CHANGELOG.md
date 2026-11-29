@@ -3,6 +3,12 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.7.5 (2026-11-29)
+
+- The fight runs smoother on phones for a whole bout. Before, a phone that got warm after a minute could fall from 60 frames a second to under 40 and stay there: one late frame made the next run two or three steps of the fight, which made it late too. Now a frame never runs more steps than one screen refresh needs, and a late moment is let go. A phone too slow for the fight plays it in slow motion, smoothly, instead of in jerks.
+- The fighters are drawn about four times faster, and the physics is a little faster too, with the fight exactly the same (engine v0.20.4).
+- With `?stats` in the page's address, the corner also shows how long the physics and the drawing took each frame.
+
 ## v0.7.4 (2026-11-27)
 
 - Both fighters' strength bars are now the same length, so a full bar looks the same under each fighter. Before, each bar was as wide as the name above it, so the bar under YOU looked shorter than the one under OPPONENT, even when both were full.
