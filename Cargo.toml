@@ -2,7 +2,7 @@
 name = "realistic_physics_fight"
 # The version players see on the Fight page and in the game; CHANGELOG.md
 # lists what each one changed.
-version = "0.7.5"
+version = "0.8.0"
 edition = "2021"
 license-file = "LICENSE"
 publish = false
@@ -20,7 +20,7 @@ path = "src/main.rs"
 # engine's own repository at a pinned commit. Move the pin to change the
 # engine the game is built on; the engine is under its own licenses
 # (LICENSE).
-realistic_physics = { git = "https://github.com/AzizjonKasimov/realistic-human-body-deformation-physics", rev = "45450dd87fafad8d8347b590c981c9e21be95d80" }
+realistic_physics = { git = "https://github.com/AzizjonKasimov/realistic-human-body-deformation-physics", rev = "c01dbc46a8c9d323b17a054b5f545445e68f194d" }
 # "audio" plays the game's sound through quad-snd.
 macroquad = { version = "0.4", features = ["audio"] }
 
@@ -29,4 +29,4 @@ macroquad = { version = "0.4", features = ["audio"] }
 # every gesture). A [patch] applies only in the crate being built, so the
 # game repeats it, pointed at the engine's copy at the same commit.
 [patch.crates-io]
-quad-snd = { git = "https://github.com/AzizjonKasimov/realistic-human-body-deformation-physics", rev = "45450dd87fafad8d8347b590c981c9e21be95d80" }
+quad-snd = { git = "https://github.com/AzizjonKasimov/realistic-human-body-deformation-physics", rev = "c01dbc46a8c9d323b17a054b5f545445e68f194d" }

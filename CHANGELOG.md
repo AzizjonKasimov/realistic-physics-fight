@@ -3,6 +3,13 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.8 (2026-12-01)
+
+- A punch to the head now lands on bone. Each fighter's head has a real skull under a few millimetres of flesh, with the jaw held shut as behind a mouthguard, so a punch no longer sinks into a soft head.
+- Each fist has its bones right under the knuckles, so a punch lands hard instead of squashing like a pad.
+- Landing on bone, a clean punch turns the head about a quarter harder than before. Knockouts come about as often.
+- A fighter who falls onto a folded leg no longer tears its ankle, and a joint that a bad fall knocks out of place stays in its socket instead of coming apart (engine v0.21).
+
 ## v0.7.5 (2026-11-29)
 
 - The fight runs smoother on phones for a whole bout. Before, a phone that got warm after a minute could fall from 60 frames a second to under 40 and stay there: one late frame made the next run two or three steps of the fight, which made it late too. Now a frame never runs more steps than one screen refresh needs, and a late moment is let go. A phone too slow for the fight plays it in slow motion, smoothly, instead of in jerks.

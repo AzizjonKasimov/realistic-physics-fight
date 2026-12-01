@@ -23,9 +23,14 @@
 //! flesh along and across the bone (`rp::inspect::followed_phases`;
 //! `RP_BARE_MIN` the least movement printed, in pixels, `RP_BARE_RUNS=1`
 //! each run of a phase on its own line), with the joints on it against
-//! their ranges and the limbs pressing on it; and `RP_STORY=1` prints every
-//! injury the engine's rules decided in each bout, frame by frame
-//! (`rp::inspect::story`).
+//! their ranges, how far each has lately been pulled past its rest length
+//! and the loads on its two bones (a joint slips when both are high), the
+//! force its hold on them gave over the last substep and the torque the
+//! stop at the end of its range gave (`rp::World::joint_effort`: a joint
+//! bent far past its range whose stop gives little is being folded by more
+//! than the stop can bear), and the limbs pressing on it; and `RP_STORY=1`
+//! prints every injury the engine's rules decided in each bout, frame by
+//! frame (`rp::inspect::story`).
 //!
 //! To see whether a long fight gets slower: `RP_COST=S` prints, every S
 //! seconds of the bout's clock, how long the game's steps took natively (on
@@ -621,19 +626,28 @@ fn print_followed(
     for line in phases {
         println!("    {line}");
     }
-    // The joints on it: how far each is turned against its range, and
-    // whether it has slipped out of place or torn.
+    // The joints on it: how far each is turned against its range, how far
+    // it has lately been stretched past its rest length and the loads its
+    // two bones carry (what slips or tears it, `judge_bone_joints` in the
+    // engine), what its hold and its range's stop gave over the last
+    // substep, and whether it has slipped out of place or torn.
     for (index, joint) in game.world.bone_joints().iter().enumerate() {
         if joint.a != bone && joint.b != bone {
             continue;
         }
         let other = if joint.a == bone { joint.b } else { joint.a };
         let turned = game.world.joint_turn(index).unwrap_or(f64::NAN);
+        let load = |index: usize| game.world.bones().get(index).map_or(0.0, |bone| bone.load);
+        let (held, stopped) = game.world.joint_effort(index).unwrap_or_default();
         println!(
-            "    joint with {} [{other}]: turned {turned:+.2} rad, its range {:+.2} to {:+.2}{}{}",
+            "    joint with {} [{other}]: turned {turned:+.2} rad, its range {:+.2} to {:+.2}, stretched {:+.0}% of {:.1} px, loads {:.0} and {:.0}, held with {held:.0} N, its stop gave {stopped:+.1} N m{}{}",
             rp::inspect::bone_name(&game.world, other),
             joint.min_angle,
             joint.max_angle,
+            joint.stress * 100.0,
+            joint.rest,
+            load(joint.a),
+            load(joint.b),
             if joint.subluxated { ", slipped" } else { "" },
             if joint.broken { ", torn" } else { "" },
         );
