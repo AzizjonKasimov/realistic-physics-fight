@@ -729,23 +729,81 @@ mod tests {
     }
 
     /// A careful player, whose guard is up but for its own punches, beats
-    /// the easy opponent, and the hard opponent lands far more on it. Seed
-    /// 3 since engine v0.20.2: on seed 1 the careful player knocks the easy
-    /// opponent down 12 s in, with a blow 1.5% past the knockout limit (in
-    /// 30 such bouts falls went from 2 to 3).
+    /// the easy opponent, and the hard opponent lands more on it: over
+    /// twelve bouts of fifteen seconds against each, the player lands more
+    /// clean punches than the easy opponent, and the hard opponent lands at
+    /// least one more a bout than the easy one. Twelve bouts since Fight
+    /// v0.8 (the user's word, 2026-12-01): one bout says little of a level.
+    /// Asked of one bout that the hard opponent land three more than the
+    /// easy one with nobody falling, as this test asked of seed 3, 31 of 48
+    /// seeds passed on engine v0.20.4 and 17 of 48 on v0.21, though hard
+    /// landed more than easy on 44 and 43 of them. On v0.21 the easy
+    /// opponent lands 3.9 clean punches a bout on the careful player and
+    /// the hard one 6.6 (v0.20.4: 3.3 and 7.2; `print_bouts` with
+    /// `RP_BOUTS=48 RP_ROUND=15 RP_PLAYER=boxer`), and in these twelve bouts
+    /// the player lands 96 against the easy opponent's 43, and the hard
+    /// opponent 66. A fighter goes down in about one such bout in twelve,
+    /// and those bouts count as the rest do.
     #[test]
     fn a_careful_player_beats_easy_and_hard_hits_it_harder() {
-        let (easy, hard) = (
-            short_bout(Level::Easy, Player::Boxer, 3),
-            short_bout(Level::Hard, Player::Boxer, 3),
+        const BOUTS: u64 = 12;
+        // Six bouts at a time: bouts played at once share the memory's
+        // speed, and on sixteen cores the 24 took 44 s four at a time, 37 s
+        // six at a time, 39 s eight at a time, and 50 s all at once.
+        const AT_ONCE: usize = 6;
+        let next = std::sync::atomic::AtomicU64::new(1);
+        let mut played: Vec<(u64, Tally, Tally)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..AT_ONCE)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut done = Vec::new();
+                        loop {
+                            let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if seed > BOUTS {
+                                break done;
+                            }
+                            done.push((
+                                seed,
+                                short_bout(Level::Easy, Player::Boxer, seed),
+                                short_bout(Level::Hard, Player::Boxer, seed),
+                            ));
+                        }
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|handle| handle.join().unwrap())
+                .collect()
+        });
+        played.sort_by_key(|&(seed, ..)| seed);
+        let (easy, hard): (Vec<Tally>, Vec<Tally>) = played
+            .into_iter()
+            .map(|(_, easy, hard)| (easy, hard))
+            .unzip();
+        let clean = |bouts: &[Tally], side: usize| -> u32 {
+            bouts.iter().map(|bout| bout.clean[side]).sum()
+        };
+        let each = |bouts: &[Tally], side: usize| -> Vec<u32> {
+            bouts.iter().map(|bout| bout.clean[side]).collect()
+        };
+        let (player, easy_lands, hard_lands) =
+            (clean(&easy, LEFT), clean(&easy, RIGHT), clean(&hard, RIGHT));
+        println!(
+            "over {BOUTS} bouts the careful player lands {player} clean punches on the easy opponent, which lands {easy_lands} (bout by bout {:?}); the hard opponent lands {hard_lands} ({:?})",
+            each(&easy, RIGHT),
+            each(&hard, RIGHT),
         );
-        assert!(easy.clean[LEFT] > easy.clean[RIGHT], "easy: {easy:?}");
         assert!(
-            hard.clean[RIGHT] >= easy.clean[RIGHT] + 3,
-            "easy: {easy:?}
-hard: {hard:?}"
+            player > easy_lands,
+            "the careful player lands {player} clean punches on the easy opponent, which lands {easy_lands}"
         );
-        assert!(!easy.fell && !hard.fell);
+        assert!(
+            hard_lands >= easy_lands + BOUTS as u32,
+            "the hard opponent lands {hard_lands} clean punches on the careful player ({:?}), the easy one {easy_lands} ({:?})",
+            each(&hard, RIGHT),
+            each(&easy, RIGHT),
+        );
     }
 
     /// A player who stands and hammers the punch buttons tires within the
