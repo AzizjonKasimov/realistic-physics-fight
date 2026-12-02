@@ -3,6 +3,10 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.8.2 (2026-12-02)
+
+- Hold STEP IN or STEP BACK on a touch screen, or D or A on the keyboard, and your fighter keeps stepping until you let go, as holding a direction on a controller already did. You can punch while it steps. A quick press still takes one step.
+
 ## v0.8.1 (2026-12-02)
 
 - A fighter who is knocked out and lands on its hand no longer has its wrist folded back under its own weight until it slips out of place: the floor now pushes the hand together with the forearm, so the arm leans over and lies down.

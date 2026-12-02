@@ -106,6 +106,7 @@ async fn run() {
         let began = page::now_ms();
         let steps = game.advance(dt, |world| sound.hear(world));
         let stepped = page::now_ms();
+        page::show_stands(game.stands(LEFT), game.stands(RIGHT));
         rumble(&mut game, &controls);
         sound.play(dt as f32, game.muted, game.running);
         game.blend();

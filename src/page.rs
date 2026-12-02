@@ -4,9 +4,10 @@
 //! where its buttons are, for checks that touch them as a finger does
 //! (`window.__fightButtons`); the opponent's level the player chose on the
 //! start card; the game controllers connected, read each frame from the
-//! browser's Gamepad API, and their rumble; and which fighter each
-//! controller plays (`window.__fightPads`), for checks; and how long each
-//! frame spent on the fight's steps and on drawing, which the page's `?stats`
+//! browser's Gamepad API, and their rumble; which fighter each controller
+//! plays (`window.__fightPads`), for checks; where each fighter stands
+//! (`window.__fightStands`), for checks that step it; and how long each frame
+//! spent on the fight's steps and on drawing, which the page's `?stats`
 //! shows. The page provides all of these through its `fight` gl.js plugin.
 //! The desktop game has no page: it counts nothing, has no sandbox to go
 //! back to, starts at the normal level, and reads no controllers.
@@ -113,6 +114,13 @@ pub fn frame_spent(steps: u32, stepping_ms: f64, drawing_ms: f64) {
     platform::frame_spent(steps, stepping_ms, drawing_ms);
 }
 
+/// Tells the page where each fighter stands across the ring, in body heights
+/// from its middle (`Game::stands`), for checks that step a fighter with a
+/// finger or a key and count its steps (`window.__fightStands`).
+pub fn show_stands(left: f64, right: f64) {
+    platform::stands(left, right);
+}
+
 /// The most controllers the page reports at once.
 const MOST_PADS: usize = 8;
 
@@ -200,6 +208,12 @@ mod platform {
         fn fight_pads_seen(json: *const u8, len: usize);
         fn fight_now() -> f64;
         fn fight_frame(steps: u32, stepping_ms: f64, drawing_ms: f64);
+        fn fight_stands(left: f64, right: f64);
+    }
+
+    pub fn stands(left: f64, right: f64) {
+        // SAFETY: as `now_ms`; it takes numbers only.
+        unsafe { fight_stands(left, right) }
     }
 
     /// Fills `records` with a record (`pads::RECORD` bytes) for each
@@ -256,10 +270,11 @@ mod platform {
 
     /// gl.js checks the page's `fight` plugin version against this: 2 since
     /// the page tells the game the opponent's level, 3 since it reads the
-    /// game controllers, 4 since the game tells it how each frame went.
+    /// game controllers, 4 since the game tells it how each frame went, 5
+    /// since it tells it where the fighters stand.
     #[no_mangle]
     pub extern "C" fn fight_crate_version() -> u32 {
-        4
+        5
     }
 }
 
@@ -279,6 +294,8 @@ mod platform {
     }
 
     pub fn frame_spent(_steps: u32, _stepping_ms: f64, _drawing_ms: f64) {}
+
+    pub fn stands(_left: f64, _right: f64) {}
 
     pub fn pads(_records: &mut [u8]) -> usize {
         0

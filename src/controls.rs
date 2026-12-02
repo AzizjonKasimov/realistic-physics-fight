@@ -1,7 +1,9 @@
 //! The players' keys and buttons, read once a frame into what they ask for.
 //!
-//! Each fighter has seven moves. Four are pressed: a jab, a cross, a step
-//! toward the other fighter, and a step away from it. Three are held for as
+//! Each fighter has seven moves. Two are pressed: a jab and a cross. Two are
+//! steps, toward the other fighter and away from it: a press takes one at
+//! once, and held, the fighter keeps stepping, a step at a time, until it is
+//! let go, on a key, a button, or a controller alike. Three are held for as
 //! long as the key or button is: block, duck, and lean back.
 //!
 //! The left fighter's player moves it with the left hand on W A S D (D steps
@@ -21,7 +23,8 @@ use crate::game::LEFT;
 use crate::hud::Layout;
 use crate::pads::{Pad, PadIntents, PadKind, Pads};
 
-/// A move a fighter makes once each time its key or button is pressed.
+/// A move a fighter makes once each time its key or button is pressed; a
+/// step's key or button held also keeps it stepping (`Intents::walks`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
     Jab,
@@ -122,8 +125,9 @@ pub struct Intents {
     pub acts: [[bool; 4]; 2],
     /// The moves held, by fighter, in [`Hold::ALL`]'s order.
     pub holds: [[bool; 3]; 2],
-    /// A step held on a controller toward the other fighter, and one away
-    /// from it, by fighter: the fighter keeps stepping while it is held.
+    /// A step held toward the other fighter, and one away from it, by
+    /// fighter, on its key, its button, or a controller: the fighter keeps
+    /// stepping while it is held.
     pub walks: [[bool; 2]; 2],
     pub pause: bool,
     pub restart: bool,
@@ -267,8 +271,17 @@ pub fn intents_from<P: Fn(KeyCode) -> bool, D: Fn(KeyCode) -> bool>(
                     .any(|&key| (keys.down)(key))
                 || pads.holds[fighter][hold.index()];
         }
+        // A step's key or button held keeps the fighter stepping, as a
+        // controller's direction held does. Its press above takes the first
+        // step even when the key comes back up before the fight's next step.
+        for (way, act) in [(0, Act::StepIn), (1, Act::StepOut)] {
+            intents.walks[fighter][way] = held.contains(&Button::Act(fighter, act))
+                || ACT_KEYS[fighter][act.index()]
+                    .iter()
+                    .any(|&key| (keys.down)(key))
+                || pads.walks[fighter][way];
+        }
     }
-    intents.walks = pads.walks;
     intents.pause = pressed.contains(&Button::Pause)
         || (keys.pressed)(KeyCode::Space)
         || (keys.pressed)(KeyCode::P)
@@ -392,6 +405,46 @@ mod tests {
         assert_eq!(asked(&pressed, 0), (vec![Act::Cross], vec![Hold::Block]));
         let still_held = intents_from(&held, &[], &keys(&[], &[]));
         assert_eq!(asked(&still_held, 0), (vec![], vec![Hold::Block]));
+    }
+
+    /// A step's key or button held asks to keep stepping, as a controller's
+    /// direction held does, its press taking the first step at once; the
+    /// friend's arrows walk the right fighter, and a step let go walks no
+    /// more.
+    #[test]
+    fn a_step_key_or_button_held_keeps_stepping() {
+        let down = intents_from(&[], &[], &keys(&[KeyCode::D], &[KeyCode::D]));
+        assert_eq!(asked(&down, 0), (vec![Act::StepIn], vec![]));
+        assert_eq!(down.walks, [[true, false], [false, false]]);
+        let held = intents_from(&[], &[], &keys(&[], &[KeyCode::D]));
+        assert_eq!(asked(&held, 0), (vec![], vec![]), "a key held presses once");
+        assert_eq!(held.walks, [[true, false], [false, false]]);
+        for (key, walks) in [
+            (KeyCode::A, [[false, true], [false, false]]),
+            (KeyCode::Left, [[false, false], [true, false]]),
+            (KeyCode::Right, [[false, false], [false, true]]),
+        ] {
+            let intents = intents_from(&[], &[], &keys(&[], &[key]));
+            assert_eq!(intents.walks, walks, "{key:?}");
+        }
+        let step_in = [Button::Act(0, Act::StepIn)];
+        let touched = intents_from(&step_in, &step_in, &keys(&[], &[]));
+        assert_eq!(asked(&touched, 0), (vec![Act::StepIn], vec![]));
+        assert_eq!(touched.walks[0], [true, false]);
+        let still = intents_from(&step_in, &[], &keys(&[], &[]));
+        assert_eq!(
+            asked(&still, 0),
+            (vec![], vec![]),
+            "a button held presses once"
+        );
+        assert_eq!(still.walks[0], [true, false]);
+        let step_out = [Button::Act(0, Act::StepOut)];
+        assert_eq!(
+            intents_from(&step_out, &[], &keys(&[], &[])).walks[0],
+            [false, true]
+        );
+        let let_go = intents_from(&[], &[], &keys(&[], &[]));
+        assert_eq!(let_go.walks, [[false; 2]; 2]);
     }
 
     /// The game's own keys pause, restart, mute, and go back.

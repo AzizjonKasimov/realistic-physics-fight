@@ -95,8 +95,8 @@ pub struct Game {
     /// what each fighter was last told to hold.
     holds: [[bool; 3]; 2],
     told: [[bool; 3]; 2],
-    /// The step each fighter's player holds on a controller, which it keeps
-    /// taking, a step at a time, while it is held.
+    /// The step each fighter's player holds, on its key, its button, or a
+    /// controller, which it keeps taking, a step at a time, while it is held.
     walking: [Option<Act>; 2],
     /// What the fighters' players have felt since the last frame took it.
     feels: Vec<Feel>,
@@ -217,9 +217,10 @@ impl Game {
         }
     }
 
-    /// Whether `fighter`'s player holds a step on a controller, toward the
-    /// other fighter or away from it: the fighter keeps stepping that way, a
-    /// step at a time, while it is held (toward wins if both are).
+    /// Whether `fighter`'s player holds a step, on its key, its button, or a
+    /// controller, toward the other fighter or away from it: the fighter
+    /// keeps stepping that way, a step at a time, while it is held (toward
+    /// wins if both are).
     pub fn walk(&mut self, fighter: usize, toward: bool, away: bool) {
         self.walking[fighter] = if toward {
             Some(Act::StepIn)
@@ -239,7 +240,7 @@ impl Game {
         std::mem::take(&mut self.feels)
     }
 
-    /// Each fighter walking on a controller takes its next step once the
+    /// Each fighter whose player holds a step takes its next step once the
     /// last is done, unless a step back would leave the ring.
     fn keep_walking(&mut self) {
         for fighter in [LEFT, RIGHT] {
@@ -288,6 +289,15 @@ impl Game {
     pub fn apart(&self) -> f64 {
         let stands = |fighter| self.world.fighter_stands(fighter).unwrap_or(0.0);
         (stands(RIGHT) - stands(LEFT)).abs() / rp::world_frame().height
+    }
+
+    /// Where `fighter` stands across the ring, in body heights from its
+    /// middle, the left side below 0: the step it is taking counted as taken
+    /// (the engine's `World::fighter_stands`).
+    pub fn stands(&self, fighter: usize) -> f64 {
+        self.world.fighter_stands(fighter).map_or(0.0, |stands| {
+            (stands - SCENARIO_WIDTH * 0.5) / rp::world_frame().height
+        })
     }
 
     /// Whether `fighter` has room in the ring for a step back.
@@ -801,11 +811,11 @@ mod tests {
         assert_eq!(game.take_feels(), [], "felt twice");
     }
 
-    /// A step held on a controller keeps stepping, a step at a time: back to
-    /// the ring's edge, two steps behind, then in toward the other fighter;
-    /// once let go, it takes no more.
+    /// A step held, on its key, its button, or a controller, keeps stepping,
+    /// a step at a time: back to the ring's edge, two steps behind, then in
+    /// toward the other fighter; once let go, it takes no more.
     #[test]
-    fn a_step_held_on_a_controller_keeps_stepping() {
+    fn a_held_step_keeps_stepping() {
         let mut game = Game::new(1, Level::Normal);
         // Holds a step for `count` steps and says how many it took.
         let walk = |game: &mut Game, toward: bool, away: bool, count: usize| {

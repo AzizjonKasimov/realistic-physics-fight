@@ -257,7 +257,7 @@
     <!-- The .pad cells show a connected controller's buttons, drawn for its
          kind; .with-pad text shows only then. -->
     <dl class="controls">
-      <dt>D / A</dt><dt class="pad" data-pad="steps"></dt><dd>Step in toward the other fighter / step back<span class="with-pad">; held on a controller, it keeps stepping</span></dd>
+      <dt>D / A</dt><dt class="pad" data-pad="steps"></dt><dd>Step in toward the other fighter / step back; hold to keep stepping</dd>
       <dt>W / S</dt><dt class="pad" data-pad="lean-duck"></dt><dd>Hold to lean back, so a punch falls short / hold to duck under it; a punch thrown while ducking goes to the body</dd>
       <dt>J / K</dt><dt class="pad" data-pad="punches"></dt><dd>Jab with your front hand / cross with your back hand<span class="with-pad">; <span data-pad-name="faces">square and triangle</span> punch too</span></dd>
       <dt>L</dt><dt class="pad" data-pad="block"></dt><dd>Hold to block: your forearms stop punches at your head, which otherwise go between your open hands. Held while ducking, they cover your body and leave your head open</dd>
@@ -380,7 +380,7 @@
 
     miniquad_add_plugin({
       name: "fight",
-      version: 4,
+      version: 5,
       register_plugin: function (importObject) {
         // The game tells the page what players do, each once, for the
         // site's visit counts. Defined here rather than in analytics.js, so
@@ -425,6 +425,11 @@
           if (window.__fightFrame) {
             window.__fightFrame(steps, steppingMs, drawingMs);
           }
+        };
+        // Where each fighter stands across the ring, in body heights from
+        // its middle (the left fighter's below 0), for checks that step it.
+        importObject.env.fight_stands = function (left, right) {
+          window.__fightStands = [left, right];
         };
       }
     });

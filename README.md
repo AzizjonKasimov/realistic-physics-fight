@@ -12,7 +12,7 @@ You play the left fighter. The two fighters are seen from the side, facing each 
 
 | Keys | Touch | Controller (PlayStation / Xbox) | What it does |
 | --- | --- | --- | --- |
-| D / A | STEP IN / STEP BACK | D-pad or left stick right / left; held, it keeps stepping | Step toward the other fighter / away from it |
+| D / A | STEP IN / STEP BACK | D-pad or left stick right / left | Step toward the other fighter / away from it; held, on a key, a button, or a controller, it keeps stepping, a step at a time, and you can punch while it steps |
 | W (hold) | LEAN BACK (hold) | up (hold) | Lean back, so a punch falls short; let go to come back upright |
 | S (hold) | DUCK (hold) | down (hold) | Duck under a punch; a jab or cross thrown while ducking goes to the body |
 | J | JAB | L2 / LT, or square / X | A straight punch with your front hand |
