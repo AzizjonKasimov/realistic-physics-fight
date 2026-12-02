@@ -11,7 +11,12 @@
 //! counts, for each fighter, the steps on which bone showed through its
 //! unbroken skin, as the engine's checks find it (`rp::inspect::shown`), a
 //! bone that came out beside torn skin counted as a wound for as long as it
-//! keeps showing (`RP_BARE=2` prints each); and `RP_SET=name=value,...`
+//! keeps showing (`RP_BARE=2` prints each), and the steps on which, while
+//! it was down, a joint of it stood folded 20 degrees or more past its range
+//! with its own muscles not pushing it there (`rp::inspect::bent_joints`:
+//! a stop that cannot bear a fallen body's weight lets a joint fold so); the
+//! summary also counts the joints each bout left slipped out of place or
+//! torn; and `RP_SET=name=value,...`
 //! changes the engine's settings for every bout, as `--set` does
 //! (`muscle_fatigue=0` to leave the fighters untiring), from the start or,
 //! with `RP_SET_AT=S`, from S seconds into the bout, so a change and the way
@@ -25,10 +30,11 @@
 //! each run of a phase on its own line), with the joints on it against
 //! their ranges, how far each has lately been pulled past its rest length
 //! and the loads on its two bones (a joint slips when both are high), the
-//! force its hold on them gave over the last substep and the torque the
-//! stop at the end of its range gave (`rp::World::joint_effort`: a joint
-//! bent far past its range whose stop gives little is being folded by more
-//! than the stop can bear), and the limbs pressing on it; and `RP_STORY=1`
+//! force its hold on them gave over the last substep and the torque its
+//! muscles and the stop at the end of its range gave
+//! (`rp::inspect::joint_lines`: a joint bent far past its range whose stop
+//! gives little is being folded by more than the stop can bear), and the
+//! limbs pressing on it; and `RP_STORY=1`
 //! prints every injury the engine's rules decided in each bout, frame by
 //! frame (`rp::inspect::story`).
 //!
@@ -199,8 +205,14 @@ pub struct Tally {
     /// Steps the opponent took back, and in.
     pub opponent_steps: [u32; 2],
     /// With `RP_BARE`, the steps on which bone of each fighter showed
-    /// through unbroken skin.
+    /// through unbroken skin; the steps on which, while it was down, a joint
+    /// of it stood folded 20 degrees or more past its range with its own
+    /// muscles not pushing it there (`rp::inspect::bent_joints`), as a stop
+    /// that cannot bear a fallen body's weight lets a joint fold; and how
+    /// many of its joints the bout left slipped out of place or torn.
     pub bone_through_skin: [u32; 2],
+    pub joints_folded: [u32; 2],
+    pub joints_out: [u32; 2],
     pub outcome: Option<Outcome>,
     /// A fighter went down, knocked down or slipping.
     pub fell: bool,
@@ -383,8 +395,21 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
             for (wound, shows) in wounded.iter_mut().zip(showing) {
                 *wound &= shows;
             }
+            let mut folded = [false; 2];
+            for bent in rp::inspect::bent_joints(&game.world) {
+                let joint = game.world.bone_joints()[bent.joint];
+                let body = bones[joint.a].body as usize;
+                if body < 2
+                    && !bent.driven
+                    && bent.past.abs().to_degrees() >= rp::JOINT_FOLDS_DEG
+                    && game.world.fighter_fallen(body)
+                {
+                    folded[body] = true;
+                }
+            }
             for fighter in [LEFT, RIGHT] {
                 tally.bone_through_skin[fighter] += u32::from(through_skin[fighter]);
+                tally.joints_folded[fighter] += u32::from(folded[fighter]);
             }
         }
         // `RP_TRACE_BOUT=1`: twice a second, how far apart the fighters
@@ -436,6 +461,12 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
         }
     }
     tally.outcome = game.outcome().map(|(outcome, _)| outcome);
+    for joint in game.world.bone_joints() {
+        let body = game.world.bones()[joint.a].body as usize;
+        if body < 2 && !joint.fracture_link && (joint.broken || joint.subluxated) {
+            tally.joints_out[body] += 1;
+        }
+    }
     if record {
         gesture.push(format!("wait={waited}"));
         println!(
@@ -631,26 +662,8 @@ fn print_followed(
     // two bones carry (what slips or tears it, `judge_bone_joints` in the
     // engine), what its hold and its range's stop gave over the last
     // substep, and whether it has slipped out of place or torn.
-    for (index, joint) in game.world.bone_joints().iter().enumerate() {
-        if joint.a != bone && joint.b != bone {
-            continue;
-        }
-        let other = if joint.a == bone { joint.b } else { joint.a };
-        let turned = game.world.joint_turn(index).unwrap_or(f64::NAN);
-        let load = |index: usize| game.world.bones().get(index).map_or(0.0, |bone| bone.load);
-        let (held, stopped) = game.world.joint_effort(index).unwrap_or_default();
-        println!(
-            "    joint with {} [{other}]: turned {turned:+.2} rad, its range {:+.2} to {:+.2}, stretched {:+.0}% of {:.1} px, loads {:.0} and {:.0}, held with {held:.0} N, its stop gave {stopped:+.1} N m{}{}",
-            rp::inspect::bone_name(&game.world, other),
-            joint.min_angle,
-            joint.max_angle,
-            joint.stress * 100.0,
-            joint.rest,
-            load(joint.a),
-            load(joint.b),
-            if joint.subluxated { ", slipped" } else { "" },
-            if joint.broken { ", torn" } else { "" },
-        );
+    for line in rp::inspect::joint_lines(&game.world, bone) {
+        println!("    {line}");
     }
     let named = format!("bone {bone} ");
     for line in game
@@ -990,6 +1003,8 @@ masher: {masher:?}"
             counted: [f64; 2],
             tired: [f64; 2],
             bones: [u32; 2],
+            folded: [u32; 2],
+            joints_out: [u32; 2],
             bouts: u32,
         }
         let mut summary: Vec<Row> = Vec::new();
@@ -1007,6 +1022,8 @@ masher: {masher:?}"
                         counted: [0.0; 2],
                         tired: [0.0; 2],
                         bones: [0; 2],
+                        folded: [0; 2],
+                        joints_out: [0; 2],
                         bouts: 0,
                     });
                     summary.last_mut().unwrap()
@@ -1024,6 +1041,8 @@ masher: {masher:?}"
                 row.counted[fighter] += f64::from(tally.counted[fighter]);
                 row.tired[fighter] += tally.tiredness[fighter];
                 row.bones[fighter] += tally.bone_through_skin[fighter];
+                row.folded[fighter] += tally.joints_folded[fighter];
+                row.joints_out[fighter] += tally.joints_out[fighter];
             }
             row.bouts += 1;
         }
@@ -1063,7 +1082,7 @@ masher: {masher:?}"
             );
         }
         println!();
-        println!("level   player   player won/lost/drew  counted P/O (mean)  tired P/O at the end  bone through skin P/O (steps, all bouts)");
+        println!("level   player   player won/lost/drew  counted P/O (mean)  tired P/O at the end  bone through skin P/O (steps, all bouts)  joints folded down P/O (steps)  joints out or torn P/O");
         for Row {
             level,
             player,
@@ -1071,12 +1090,14 @@ masher: {masher:?}"
             counted,
             tired,
             bones,
+            folded,
+            joints_out,
             bouts,
         } in summary
         {
             let bouts = f64::from(bouts.max(1));
             println!(
-                "{:<7} {:<8} {:>10}/{}/{}        {:>6.1}/{:<6.1}        {:.2}/{:.2}             {}/{}",
+                "{:<7} {:<8} {:>10}/{}/{}        {:>6.1}/{:<6.1}        {:.2}/{:.2}             {}/{}                                    {}/{}                           {}/{}",
                 level.name(),
                 format!("{player:?}").to_lowercase(),
                 outcomes[0],
@@ -1088,6 +1109,10 @@ masher: {masher:?}"
                 tired[1] / bouts,
                 bones[0],
                 bones[1],
+                folded[0],
+                folded[1],
+                joints_out[0],
+                joints_out[1],
             );
         }
     }
