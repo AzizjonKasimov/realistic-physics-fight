@@ -6,8 +6,9 @@ Builds the browser version of the game into target\web.
 Builds the game for WebAssembly and lays out the Fight page beside it: the
 page with the game's version, the engine's, and what is new in this version
 filled in (from Cargo.toml, the engine Cargo pins, and CHANGELOG.md), the
-wasm, the two scripts that ship in crates, miniquad's loader (gl.js) and
-the engine's patched quad-snd audio plugin (audio.js), and the page's own
+wasm, the two scripts that ship in crates, miniquad's loader (gl.js, with
+the slash and quote keys' codes corrected) and the engine's patched quad-snd
+audio plugin (audio.js), and the page's own
 dualsense.js, which drives a DualSense directly for its rumble. The engine's site
 serves this folder as its /fight/ page, beside the sandbox; the page reaches
 the site's own visit counting, app manifest, and icons one folder up.
@@ -62,6 +63,49 @@ function Get-NewestChanges([string]$Label) {
     return $changes
 }
 
+# miniquad's gl.js (MIT or Apache-2.0, https://github.com/not-fl3/miniquad)
+# turns each key's browser code into a number that miniquad's Rust side turns
+# back into a key (src/native/wasm/keycodes.rs). It sends the slash key as 189
+# and the quote key as 222, numbers the Rust side does not know, so in a
+# browser both keys arrive as KeyCode::Unknown: the friend's block on the
+# slash key never reached the game. The Rust side, and gl.js's own key
+# handler, which stops Firefox's Quick Find on these two keys, both expect 47
+# and 39, so the copy the page loads gets those, with a line saying so at its
+# top. Then every number the copy sends must be one the Rust side knows.
+# miniquad 0.4.11, the newest in December 2026, still sends 189 and 222; the
+# build stops if a version no longer has these lines, or sends any key its
+# Rust side does not know, to check its key codes and update or drop this
+# fix. The engine's tools/build_web.ps1 does the same for the sandbox.
+function Repair-MiniquadKeys([string]$Path, [string]$Crate, [string]$Version) {
+    $fixes = @(
+        @{ From = 'case "Slash": return 189;'; To = 'case "Slash": return 47;' },
+        @{ From = 'case "Quote": return 222;'; To = 'case "Quote": return 39;' }
+    )
+    $text = [IO.File]::ReadAllText($Path)
+    foreach ($fix in $fixes) {
+        $count = ([regex]::Matches($text, [regex]::Escape($fix.From))).Count
+        if ($count -ne 1) {
+            throw "miniquad $Version's gl.js should contain '$($fix.From)' exactly once, found $count. Check its key codes against its src/native/wasm/keycodes.rs, then update or drop Repair-MiniquadKeys in tools/build_web.ps1."
+        }
+        $text = $text.Replace($fix.From, $fix.To)
+    }
+    $table = [regex]::Match($text, '(?s)function into_sapp_keycode\(.*?\n}').Value
+    $sent = @([regex]::Matches($table, 'case "(\w+)": return (\d+);'))
+    $known = @{}
+    foreach ($arm in [regex]::Matches([IO.File]::ReadAllText((Join-Path $Crate "src/native/wasm/keycodes.rs")), '(\d+) => KeyCode::')) {
+        $known[[int]$arm.Groups[1].Value] = $true
+    }
+    if ($sent.Count -lt 100 -or $known.Count -lt 100) {
+        throw "Could not read miniquad $Version's key tables (gl.js's into_sapp_keycode gave $($sent.Count) keys, src/native/wasm/keycodes.rs $($known.Count)). Check them by hand, then update Repair-MiniquadKeys in tools/build_web.ps1."
+    }
+    $unknown = @($sent | Where-Object { -not $known.ContainsKey([int]$_.Groups[2].Value) } | ForEach-Object { "$($_.Groups[1].Value) as $($_.Groups[2].Value)" })
+    if ($unknown.Count -gt 0) {
+        throw "miniquad $Version's gl.js sends keys its Rust side does not know: $($unknown -join ', '). Add each to Repair-MiniquadKeys in tools/build_web.ps1 with the number src/native/wasm/keycodes.rs gives it."
+    }
+    $note = "// miniquad $Version's gl.js, with the slash and quote keys sent as 47 and 39 instead of 189 and 222 (tools/build_web.ps1).`n"
+    [IO.File]::WriteAllText($Path, $note + $text, [Text.UTF8Encoding]::new($false))
+}
+
 $cargo = Get-Cargo
 Push-Location $repoRoot
 try {
@@ -86,13 +130,17 @@ $wasm = Join-Path $repoRoot "target/$wasmTarget/release/realistic_physics_fight.
 if (Test-Path -LiteralPath $siteDir) { Remove-Item -LiteralPath $siteDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $siteDir | Out-Null
 Copy-Item -LiteralPath $wasm -Destination $siteDir
-# The page's loader has to match the miniquad the game was built with, and the
-# sound plugin is the engine's patched quad-snd's.
+# The page's loader has to match the miniquad the game was built with (with
+# two key codes corrected, Repair-MiniquadKeys), and the sound plugin is the
+# engine's patched quad-snd's.
 foreach ($script in @(@{ Package = "miniquad"; File = "js/gl.js" }, @{ Package = "quad-snd"; File = "js/audio.js" })) {
     $crate = & $package $script.Package
     $path = Join-Path (Split-Path -Parent $crate.manifest_path) $script.File
     if (-not (Test-Path -LiteralPath $path)) { throw "$($script.Package) $($crate.version) does not ship $($script.File)." }
     Copy-Item -LiteralPath $path -Destination $siteDir
+    if ($script.Package -eq "miniquad") {
+        Repair-MiniquadKeys (Join-Path $siteDir "gl.js") (Split-Path -Parent $crate.manifest_path) $crate.version
+    }
 }
 # The page's own script that drives a DualSense directly, for its rumble.
 Copy-Item -LiteralPath (Join-Path $repoRoot "web/dualsense.js") -Destination $siteDir

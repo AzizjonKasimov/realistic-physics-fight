@@ -3,6 +3,10 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.8.3 (2026-12-02)
+
+- A friend playing the right fighter in a browser can now block with the slash key (/). Before, the browser's slash key never reached the game, so only the number pad's 3 blocked.
+
 ## v0.8.2 (2026-12-02)
 
 - Hold STEP IN or STEP BACK on a touch screen, or D or A on the keyboard, and your fighter keeps stepping until you let go, as holding a direction on a controller already did. You can punch while it steps. A quick press still takes one step.
