@@ -3,6 +3,11 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.8.1 (2026-12-02)
+
+- A fighter who is knocked out and lands on its hand no longer has its wrist folded back under its own weight until it slips out of place: the floor now pushes the hand together with the forearm, so the arm leans over and lies down.
+- A fighter who lies on a folded leg no longer has its ankle bent far past where an ankle bends: the foot now turns with the shin (engine v0.21.1).
+
 ## v0.8 (2026-12-01)
 
 - A punch to the head now lands on bone. Each fighter's head has a real skull under a few millimetres of flesh, with the jaw held shut as behind a mouthguard, so a punch no longer sinks into a soft head.
