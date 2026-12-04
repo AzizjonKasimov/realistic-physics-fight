@@ -150,6 +150,15 @@ impl Layout {
         }
     }
 
+    /// The same layout without the buttons for a block, a duck, and a lean
+    /// back: for fighters the engine's movement AI moves, which have none
+    /// yet (`Game::ai_moves`).
+    pub fn without_holds(mut self) -> Layout {
+        self.buttons
+            .retain(|(button, _)| !matches!(button, Button::Hold(..)));
+        self
+    }
+
     /// The button at screen position `at`, if any.
     pub fn button_at(&self, at: Vec2) -> Option<Button> {
         self.buttons

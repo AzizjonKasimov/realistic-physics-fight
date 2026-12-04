@@ -122,6 +122,7 @@
     background: rgba(255, 188, 66, 0.12);
   }
   .level input:focus-visible + span { outline: 2px solid var(--text); outline-offset: 2px; }
+  .moves-note { margin: 6px 0 0; font-size: 0.85em; opacity: 0.8; }
   .pads {
     margin: 12px 0 0;
     padding: 8px 12px;
@@ -246,6 +247,14 @@
         <label><input type="radio" name="level" value="1" checked><span>Normal</span></label>
         <label><input type="radio" name="level" value="2"><span>Hard</span></label>
       </div>
+    </fieldset>
+    <fieldset class="level">
+      <legend>Moves</legend>
+      <div class="choices">
+        <label><input type="radio" name="moves" value="0" checked><span>Classic</span></label>
+        <label><input type="radio" name="moves" value="1"><span>AI (new)</span></label>
+      </div>
+      <p class="moves-note" id="moves-note" hidden>The fighters move as an AI learned from recorded people. New and rough: they only step, jab and cross, and they can fall when hit.</p>
     </fieldset>
     <button id="start" type="button">Start the fight</button>
     <!-- Filled in once a game controller is connected: which fighter each
@@ -373,6 +382,32 @@
       });
     });
 
+    // Who moves the fighters, chosen on this card and remembered on this
+    // device: 0 the classic moves, 1 the movement AI.
+    const movesInputs = Array.from(document.querySelectorAll('input[name="moves"]'));
+    const movesNote = document.getElementById("moves-note");
+    let moves = 0;
+    try {
+      if (localStorage.getItem("fight-moves") === "1") {
+        moves = 1;
+      }
+    } catch (error) {
+      // Storage can be blocked; the card then starts at classic.
+    }
+    movesInputs.forEach(function (input) {
+      input.checked = Number(input.value) === moves;
+      input.addEventListener("change", function () {
+        moves = Number(input.value);
+        movesNote.hidden = moves !== 1;
+        try {
+          localStorage.setItem("fight-moves", String(moves));
+        } catch (error) {
+          // Not remembered; the choice still holds for this fight.
+        }
+      });
+    });
+    movesNote.hidden = moves !== 1;
+
     // Game controllers, through the browser's Gamepad API. A browser shows a
     // controller only after one of its buttons is pressed, and only on a
     // secure page (HTTPS, or this computer).
@@ -380,7 +415,7 @@
 
     miniquad_add_plugin({
       name: "fight",
-      version: 5,
+      version: 6,
       register_plugin: function (importObject) {
         // The game tells the page what players do, each once, for the
         // site's visit counts. Defined here rather than in analytics.js, so
@@ -401,6 +436,10 @@
         // The opponent's level chosen on the start card.
         importObject.env.fight_level = function () {
           return level;
+        };
+        // Who moves the fighters, chosen on the start card.
+        importObject.env.fight_moves = function () {
+          return moves;
         };
         // Each frame the game reads every controller connected: it writes
         // up to `most` records of 32 bytes at `at` (src/pads.rs, RECORD)

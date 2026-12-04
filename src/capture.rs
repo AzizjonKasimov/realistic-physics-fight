@@ -616,7 +616,8 @@ pub async fn run(request: Request) {
 }
 
 /// The window's layout as the capture asks for it: the fighters standing on
-/// `--floor` where it is given.
+/// `--floor` where it is given, without the buttons for the moves no AI
+/// has learned where the AI moves the fighters (`--set fighters_by_ai=true`).
 fn layout(request: &Request) -> Layout {
     let mut layout = Layout::new(
         screen_width(),
@@ -630,6 +631,12 @@ fn layout(request: &Request) -> Layout {
     );
     if let Some(floor) = request.floor {
         layout.bottom = floor;
+    }
+    let by_ai = request.settings.iter().any(|(at, name, value)| {
+        at.is_none() && name == "fighters_by_ai" && value.trim() == "true"
+    });
+    if by_ai {
+        layout = layout.without_holds();
     }
     layout
 }

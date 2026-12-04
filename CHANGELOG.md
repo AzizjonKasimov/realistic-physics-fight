@@ -3,6 +3,10 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.9 (2026-12-04)
+
+- A new choice on the start card: Moves. Pick AI (new) and both fighters move as an AI learned from people's recorded moves: they stand, step, jab and cross. It is new and rough: there is no block, duck or lean back yet, and a fighter can fall when hit. Classic, the moves so far, stays the default.
+
 ## v0.8.3 (2026-12-02)
 
 - A friend playing the right fighter in a browser can now block with the slash key (/). Before, the browser's slash key never reached the game, so only the number pad's 3 blocked.

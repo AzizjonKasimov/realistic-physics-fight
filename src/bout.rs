@@ -35,11 +35,28 @@ use realistic_physics as rp;
 /// has lost about a fifth.
 pub const COUNTING_SPEED: [f64; 2] = [6.9, 7.2];
 
+/// The same for fighters the engine's movement AI moves
+/// (`rp::Materials::fighters_by_ai`, the one AI of engine v0.22), low
+/// enough that nearly every clean punch it lands counts: a fresh fighter's
+/// punch lands at 6.6 to 7.9 m/s from within its reach (the engine's
+/// `print_ai_punch_speeds`), but walked in on a fighter standing still it
+/// landed its crosses at 3.1 to 4.0 m/s (`print_ai_walk_in`), and counted
+/// from 5.9 none counted and no fight could be won on points. Its punches
+/// landing softer than they should is a known problem of the release
+/// (2026-12-04), to be trained away, not counted away for good.
+pub const AI_COUNTING_SPEED: [f64; 2] = [3.0, 3.0];
+
 /// The slowest a clean punch of `kind` may land and still count.
+#[cfg(test)]
 pub fn counting_speed(kind: rp::PunchKind) -> f64 {
+    speed_of(kind, COUNTING_SPEED)
+}
+
+/// Of `speeds`, a jab's and a cross's, the one for `kind`.
+fn speed_of(kind: rp::PunchKind, speeds: [f64; 2]) -> f64 {
     match kind {
-        rp::PunchKind::Jab => COUNTING_SPEED[0],
-        rp::PunchKind::Cross => COUNTING_SPEED[1],
+        rp::PunchKind::Jab => speeds[0],
+        rp::PunchKind::Cross => speeds[1],
     }
 }
 
@@ -153,11 +170,15 @@ pub struct Bout {
     hit: [Option<f64>; 2],
     /// Whether each fighter was down on the last step.
     was_down: [bool; 2],
+    /// The slowest a clean jab and a clean cross may land and still count
+    /// (`COUNTING_SPEED`, `AI_COUNTING_SPEED`).
+    pub counting: [f64; 2],
 }
 
 impl Bout {
     pub fn new(rules: Rules) -> Bout {
         Bout {
+            counting: COUNTING_SPEED,
             rules,
             stage: Stage::Round(1),
             clock: rules.round_seconds,
@@ -245,7 +266,7 @@ impl Bout {
             if let Some(since) = self.hit.get_mut(punch.on) {
                 *since = Some(0.0);
             }
-            if !counts(punch) {
+            if !counts_at(punch, self.counting) {
                 continue;
             }
             if let (Stage::Round(_), Some(tally)) = (self.stage, self.clean.last_mut()) {
@@ -337,8 +358,15 @@ pub fn clean(struck: rp::Struck) -> bool {
 
 /// Whether a landed punch counts toward the decision: clean, and hard, its
 /// fist landing at its kind's `counting_speed` or faster.
+#[cfg(test)]
 pub fn counts(punch: &rp::LandedPunch) -> bool {
-    clean(punch.struck) && punch.speed >= counting_speed(punch.kind)
+    counts_at(punch, COUNTING_SPEED)
+}
+
+/// Whether a landed punch counts, `speeds` the slowest a jab and a cross may
+/// land and still count.
+pub fn counts_at(punch: &rp::LandedPunch, speeds: [f64; 2]) -> bool {
+    clean(punch.struck) && punch.speed >= speed_of(punch.kind, speeds)
 }
 
 #[cfg(test)]

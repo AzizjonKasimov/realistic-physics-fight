@@ -123,9 +123,20 @@ impl Game {
     /// a sixth quicker for one fight played alone, as here. The bout trial
     /// plays its many bouts at once without it, where the work kept would
     /// crowd the memory they share.
+    #[cfg(test)]
     pub fn new(seed: u64, level: Level) -> Game {
+        Game::chosen(seed, level, false)
+    }
+
+    /// That game, its fighters moved by the engine's movement AI if
+    /// `ai_moves` (`rp::Materials::fighters_by_ai`, chosen on the page's
+    /// start card): they stand, step, jab, and cross as recorded people
+    /// did, and take no notice of a block, a duck, or a lean back, which no
+    /// AI has learned yet.
+    pub fn chosen(seed: u64, level: Level, ai_moves: bool) -> Game {
         let materials = rp::Materials {
             reuse_soft_work: true,
+            fighters_by_ai: ai_moves,
             ..rp::Materials::default()
         };
         Game::with(seed, level, Rules::default(), materials)
@@ -139,6 +150,10 @@ impl Game {
         let mut earlier = rp::MotionSnapshot::default();
         world.capture_motion(&mut earlier);
         let corners = [LEFT, RIGHT].map(|fighter| world.fighter_stands(fighter).unwrap_or(0.0));
+        let mut bout = Bout::new(rules);
+        if materials.fighters_by_ai {
+            bout.counting = bout::AI_COUNTING_SPEED;
+        }
         Game {
             rim: rp::draw::SkinRim::of(&world),
             camera: Camera::default(),
@@ -156,7 +171,7 @@ impl Game {
             opponent: Opponent::new(level, seed),
             second_player: None,
             seed,
-            bout: Bout::new(rules),
+            bout,
             corners,
             materials,
         }
@@ -170,6 +185,12 @@ impl Game {
     /// The computer opponent's level.
     pub fn level(&self) -> Level {
         self.opponent.level()
+    }
+
+    /// Whether the engine's movement AI moves the fighters, which have no
+    /// block, duck, or lean back (`Game::chosen`).
+    pub fn ai_moves(&self) -> bool {
+        self.materials.fighters_by_ai
     }
 
     /// The fight afresh: unhurt fighters where they first stood, the first
@@ -585,6 +606,131 @@ mod tests {
         steps(&mut game, 30);
         game.second_player_joins();
         game
+    }
+
+    /// A fight whose fighters the engine's movement AI moves, between two
+    /// players, so that the right fighter moves only as the test says.
+    fn moved_by_ai(rules: Rules) -> Game {
+        let materials = rp::Materials {
+            reuse_soft_work: true,
+            fighters_by_ai: true,
+            ..rp::Materials::default()
+        };
+        let mut game = Game::with(1, Level::Normal, rules, materials);
+        game.second_player_joins();
+        game
+    }
+
+    /// The player walks in on the other fighter, a step pressed every half
+    /// second, until it stops short of it, the distance read only between
+    /// steps: read during one, with the step counted as taken, a fighter the
+    /// one AI moves read 0.55 apart and stood 0.65 once its step was over.
+    fn walk_in(game: &mut Game) {
+        for _ in 0..16 {
+            let stepping = game
+                .world
+                .fighter_doing(LEFT)
+                .is_some_and(|doing| doing.step.is_some());
+            if game.apart() < 0.56 && !stepping {
+                break;
+            }
+            game.press(LEFT, Act::StepIn);
+            steps(game, 30);
+            game.second_player_joins();
+        }
+        steps(game, 60);
+    }
+
+    /// With the AI moving the fighters, the player walks in on a fighter
+    /// standing still, stopping short of it, and its cross lands and counts,
+    /// hard enough for the AI's own punches (`bout::AI_COUNTING_SPEED`);
+    /// a block, which no AI has learned, changes nothing.
+    #[test]
+    fn with_ai_moves_a_cross_lands_and_counts() {
+        let mut game = moved_by_ai(Rules::default());
+        assert!(game.ai_moves());
+        // The AI takes the fighters after a second standing in their stance.
+        steps(&mut game, 70);
+        walk_in(&mut game);
+        assert!(
+            (0.48..0.58).contains(&game.apart()),
+            "walked in, the fighters stand {:.2} body heights apart",
+            game.apart()
+        );
+        game.hold(RIGHT, Hold::Block, true);
+        steps(&mut game, 2);
+        assert!(
+            !game
+                .world
+                .fighter_doing(RIGHT)
+                .is_some_and(|doing| doing.blocking),
+            "a fighter the AI moves blocked"
+        );
+        game.press(LEFT, Act::Cross);
+        steps(&mut game, 90);
+        assert!(
+            game.bout.clean()[LEFT] >= 1,
+            "the cross did not count: clean punches {:?}",
+            game.bout.clean()
+        );
+        assert!(!game.world.fighter_fallen(LEFT), "the player fell");
+    }
+
+    /// With the AI moving the fighters, the buttons for a block, a duck,
+    /// and a lean back are left out.
+    #[test]
+    fn with_ai_moves_the_hold_buttons_are_left_out() {
+        let layout = crate::hud::Layout::without_buttons(1280.0, 720.0, true).without_holds();
+        assert!(layout
+            .buttons
+            .iter()
+            .all(|(button, _)| !matches!(button, crate::controls::Button::Hold(..))));
+        assert_eq!(
+            layout.buttons.len(),
+            4,
+            "step in, step back, jab, and cross"
+        );
+    }
+
+    /// With the AI moving the fighters, a player who walks in and throws
+    /// crosses wins a short bout on clean punches against one who stands.
+    #[test]
+    fn with_ai_moves_a_fight_can_be_won() {
+        let mut game = moved_by_ai(Rules {
+            rounds: 1,
+            round_seconds: 15.0,
+            break_seconds: 1.0,
+        });
+        steps(&mut game, 70);
+        walk_in(&mut game);
+        for _ in 0..15 * 60 {
+            if game.outcome().is_some() {
+                break;
+            }
+            if game
+                .world
+                .fighter_doing(LEFT)
+                .is_some_and(|doing| doing.punch.is_none() && !doing.fallen)
+            {
+                game.press(LEFT, Act::Cross);
+            }
+            game.step();
+            game.second_player_joins();
+        }
+        steps(&mut game, 120);
+        let won = match game.outcome() {
+            Some((Outcome::Decision { winner }, _)) => winner == Some(LEFT),
+            Some((Outcome::KnockedOut { down, .. } | Outcome::Stopped { down, .. }, _)) => {
+                down == RIGHT
+            }
+            None => false,
+        };
+        assert!(
+            won,
+            "the player did not win: {:?}, clean punches {:?}",
+            game.outcome(),
+            game.bout.clean()
+        );
     }
 
     /// The player's cross lands on the other fighter and bruises it.

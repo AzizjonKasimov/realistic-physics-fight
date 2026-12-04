@@ -69,6 +69,8 @@ param(
     [double]$BreakSeconds = 0,
     [switch]$Touch,
     [switch]$Sandbox,
+    [string[]]$Set = @(),
+    [string]$Config = "",
     [switch]$SkipBuild
 )
 
@@ -84,7 +86,9 @@ if (-not $SkipBuild) {
     Push-Location $repoRoot
     try {
         Write-Host "==> Build the game (Release)"
-        & cargo build --release
+        $configArgs = @()
+        if ($Config) { $configArgs = @("--config", $Config) }
+        & cargo build --release @configArgs
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
     } finally {
         Pop-Location
@@ -112,6 +116,7 @@ if ($RoundSeconds -gt 0) { $arguments += @("--round-seconds", $RoundSeconds.ToSt
 if ($BreakSeconds -gt 0) { $arguments += @("--break-seconds", $BreakSeconds.ToString($invariant)) }
 if ($Touch) { $arguments += "--touch" }
 if ($Sandbox) { $arguments += "--sandbox" }
+foreach ($setting in $Set) { $arguments += @("--set", $setting) }
 Write-Host "==> Play the script and save every $Every steps"
 # The capture's window must stay shown: a display that sleeps mid-film
 # shrinks the frames. Hold the display on while the game plays, for this

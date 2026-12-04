@@ -20,7 +20,9 @@
 //! changes the engine's settings for every bout, as `--set` does
 //! (`muscle_fatigue=0` to leave the fighters untiring), from the start or,
 //! with `RP_SET_AT=S`, from S seconds into the bout, so a change and the way
-//! before play out from the same moment.
+//! before play out from the same moment. `RP_AIS=FOLDER` (with
+//! `RP_SET=fighters_by_ai=true`) has a training run's AIs move the fighters
+//! in place of those built into the engine.
 //!
 //! To find what moved a bone: `RP_BARE_BONE=N` with `RP_BARE_TRACE=FROM-TO`
 //! (seconds) prints, for each step between, what each phase of the engine's
@@ -225,6 +227,16 @@ pub const SLOW_SPEEDS: [f64; 3] = [6.5, 7.0, 7.5];
 /// Plays a bout of `rules` against an opponent of `level`, its decisions
 /// following from `seed`, with `player` playing the left fighter.
 pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally {
+    // `RP_AIS=FOLDER` has the fighters the AI moves moved by a training
+    // run's AIs (its `ais` folder) in place of those built into the engine
+    // (`rp::use_ais_from`); chosen once for every bout.
+    if let Ok(folder) = std::env::var("RP_AIS") {
+        static CHOSEN: std::sync::Once = std::sync::Once::new();
+        CHOSEN.call_once(|| {
+            rp::use_ais_from(std::path::Path::new(&folder))
+                .expect("RP_AIS names a run's ais folder");
+        });
+    }
     let mut materials = rp::Materials::default();
     let settings: Vec<(String, String)> = std::env::var("RP_SET")
         .ok()
@@ -447,7 +459,7 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
         for punch in game.world.landed_punches() {
             if bout::clean(punch.struck) {
                 tally.clean[punch.by] += 1;
-                tally.counted[punch.by] += u32::from(bout::counts(punch));
+                tally.counted[punch.by] += u32::from(bout::counts_at(punch, game.bout.counting));
                 tally.clean_speed[punch.by] += punch.speed;
                 for (slow, &speed) in tally.slow[punch.by].iter_mut().zip(&SLOW_SPEEDS) {
                     *slow += u32::from(punch.speed < speed);

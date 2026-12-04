@@ -100,6 +100,13 @@ pub fn chosen_level() -> Level {
     Level::from_index(platform::level()).unwrap_or(Level::Normal)
 }
 
+/// Whether the player chose, on the page's start card, to have the
+/// engine's movement AI move the fighters: classic moves where there is no
+/// page, unless the game was started with `--ai-moves`.
+pub fn chosen_ai_moves() -> bool {
+    platform::ai_moves()
+}
+
 /// A clock in milliseconds, as fine as the page's `performance.now()`, for
 /// timing the parts of a frame.
 pub fn now_ms() -> f64 {
@@ -203,6 +210,7 @@ mod platform {
         fn fight_back();
         fn fight_buttons(json: *const u8, len: usize);
         fn fight_level() -> u32;
+        fn fight_moves() -> u32;
         fn fight_pads(records: *mut u8, most: u32) -> u32;
         fn fight_rumble(slot: u32, strong: f32, weak: f32, ms: u32);
         fn fight_pads_seen(json: *const u8, len: usize);
@@ -268,13 +276,20 @@ mod platform {
         unsafe { fight_back() }
     }
 
+    pub fn ai_moves() -> bool {
+        // SAFETY: the page provides this through its `fight` gl.js plugin;
+        // it takes nothing and returns a number.
+        unsafe { fight_moves() == 1 }
+    }
+
     /// gl.js checks the page's `fight` plugin version against this: 2 since
     /// the page tells the game the opponent's level, 3 since it reads the
     /// game controllers, 4 since the game tells it how each frame went, 5
-    /// since it tells it where the fighters stand.
+    /// since it tells it where the fighters stand, 6 since it tells it which
+    /// moves the fighters make.
     #[no_mangle]
     pub extern "C" fn fight_crate_version() -> u32 {
-        5
+        6
     }
 }
 
@@ -282,6 +297,10 @@ mod platform {
 mod platform {
     pub fn level() -> usize {
         1
+    }
+
+    pub fn ai_moves() -> bool {
+        std::env::args().any(|argument| argument == "--ai-moves")
     }
 
     pub fn now_ms() -> f64 {

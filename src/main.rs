@@ -54,6 +54,16 @@ fn main() {
         println!("{}", game::version_label());
         return;
     }
+    // `RP_AIS=FOLDER` has the fighters the AI moves moved by a training
+    // run's AIs (its `ais` folder) in place of those built into the engine
+    // (`rp::use_ais_from`): for films and checks of AIs not built in yet.
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(folder) = std::env::var("RP_AIS") {
+        if let Err(error) = rp::use_ais_from(std::path::Path::new(&folder)) {
+            eprintln!("RP_AIS: {error}");
+            std::process::exit(2);
+        }
+    }
     // What `#[macroquad::main(window_conf)]` would write.
     macroquad::Window::from_config(window_conf(), run());
 }
@@ -67,7 +77,7 @@ async fn run() {
     // A different opponent every visit: what it does follows from the moment
     // the game starts. Its level is the one chosen on the page's start card.
     let seed = (macroquad::miniquad::date::now() * 1000.0) as u64;
-    let mut game = Game::new(seed, page::chosen_level());
+    let mut game = Game::chosen(seed, page::chosen_level(), page::chosen_ai_moves());
     let mut controls = Controls::default();
     let mut sound = rp::sound::Player::start();
     let mut shown: Option<Layout> = None;
@@ -78,13 +88,16 @@ async fn run() {
             left: controls.prompts,
             connected: controls.connected_kind(),
         };
-        let layout = Layout::new(
+        let mut layout = Layout::new(
             screen_width(),
             screen_height(),
             controls.touch,
             page::has_sandbox(),
             prompts,
         );
+        if game.ai_moves() {
+            layout = layout.without_holds();
+        }
         if shown.as_ref() != Some(&layout) {
             page::show_buttons(&layout.buttons);
             shown = Some(layout.clone());
