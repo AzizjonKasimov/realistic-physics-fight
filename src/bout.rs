@@ -357,14 +357,9 @@ pub fn clean(struck: rp::Struck) -> bool {
 }
 
 /// Whether a landed punch counts toward the decision: clean, and hard, its
-/// fist landing at its kind's `counting_speed` or faster.
-#[cfg(test)]
-pub fn counts(punch: &rp::LandedPunch) -> bool {
-    counts_at(punch, COUNTING_SPEED)
-}
-
-/// Whether a landed punch counts, `speeds` the slowest a jab and a cross may
-/// land and still count.
+/// fist landing at its kind's speed in `speeds` or faster, the slowest a jab
+/// and a cross may land and still count (`COUNTING_SPEED`, or
+/// `AI_COUNTING_SPEED` for fighters the movement AI moves).
 pub fn counts_at(punch: &rp::LandedPunch, speeds: [f64; 2]) -> bool {
     clean(punch.struck) && punch.speed >= speed_of(punch.kind, speeds)
 }

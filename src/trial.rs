@@ -186,7 +186,7 @@ pub struct Tally {
     /// the clean ones, those that landed on the body.
     pub thrown: [u32; 2],
     pub clean: [u32; 2],
-    /// Of the clean punches, those hard enough to count (`bout::counts`).
+    /// Of the clean punches, those hard enough to count (`bout::counts_at`).
     pub counted: [u32; 2],
     pub blocked: [u32; 2],
     pub to_body: [u32; 2],
