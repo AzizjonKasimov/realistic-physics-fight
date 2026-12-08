@@ -3,6 +3,13 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.10 (2026-12-08)
+
+- Moves: AI has a new AI. The fighters shake much less, with no delay added to the keys.
+- One key throws one punch, with that key's arm. A punch pressed from too far away is thrown where the fighter stands, fully stretched out: moving in is your choice.
+- The fighters keep their hands nearer their guard when they stand and step, and stand side-on like boxers.
+- Still rough: the fighters fall often, mostly when stepping back, and now and then a bone shows through the skin.
+
 ## v0.9 (2026-12-04)
 
 - A new choice on the start card: Moves. Pick AI (new) and both fighters move as an AI learned from people's recorded moves: they stand, step, jab and cross. It is new and rough: there is no block, duck or lean back yet, and a fighter can fall when hit. Classic, the moves so far, stays the default.

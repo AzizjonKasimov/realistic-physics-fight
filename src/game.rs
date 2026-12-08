@@ -644,8 +644,12 @@ mod tests {
     /// With the AI moving the fighters, the player walks in on a fighter
     /// standing still, stopping short of it, and its cross lands and counts,
     /// hard enough for the AI's own punches (`bout::AI_COUNTING_SPEED`);
-    /// a block, which no AI has learned, changes nothing.
+    /// a block, which no AI has learned, changes nothing. Left out while the
+    /// AI of engine v0.23 falls on its fourth step in, gets up, and walks
+    /// into the other fighter: its falls are a known problem of the release
+    /// (the user's decision, 2026-12-08), to be fixed in the next.
     #[test]
+    #[ignore = "engine v0.23's AI falls walking in, a known problem of the release"]
     fn with_ai_moves_a_cross_lands_and_counts() {
         let mut game = moved_by_ai(Rules::default());
         assert!(game.ai_moves());
