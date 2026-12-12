@@ -104,6 +104,9 @@ pub struct Game {
     /// How long since a second player last pressed the right fighter's
     /// keys, in seconds; none while nobody has.
     second_player: Option<f64>,
+    /// The names typed on the phones that play the fighters, for their
+    /// tags; none for a fighter no phone plays.
+    names: [Option<String>; 2],
     /// What the next fight's opponent's decisions follow from.
     seed: u64,
     /// The rounds, the clean punches, and how the fight ended.
@@ -170,6 +173,7 @@ impl Game {
             feels: Vec::new(),
             opponent: Opponent::new(level, seed),
             second_player: None,
+            names: [None, None],
             seed,
             bout,
             corners,
@@ -195,13 +199,15 @@ impl Game {
 
     /// The fight afresh: unhurt fighters where they first stood, the first
     /// round to come, against an opponent of `level`. A second player
-    /// playing keeps playing.
+    /// playing keeps playing, and phone players keep their names.
     pub fn restart_at(&mut self, level: Level) {
         let second_player = self.second_player;
+        let names = std::mem::take(&mut self.names);
         let muted = self.muted;
         let (rules, materials) = (self.bout.rules, self.materials.clone());
         *self = Game::with(self.seed.wrapping_add(1), level, rules, materials);
         self.second_player = second_player;
+        self.names = names;
         self.muted = muted;
         page::tell(Moment::Restart);
     }
@@ -303,6 +309,23 @@ impl Game {
     pub fn second_player_plays(&self) -> bool {
         self.second_player
             .is_some_and(|idle| idle < SECOND_PLAYER_IDLE)
+    }
+
+    /// The names typed on the phones that play the fighters
+    /// (`page::pad_name`), each frame: none for a fighter no phone plays. A
+    /// phone playing the right fighter keeps it a second player's while it
+    /// is connected, even while its player stands still, so the computer
+    /// never takes over from a phone.
+    pub fn set_phones(&mut self, names: [Option<String>; 2]) {
+        if names[RIGHT].is_some() {
+            self.played(RIGHT);
+        }
+        self.names = names;
+    }
+
+    /// The name of the phone player who plays `fighter`, if a phone does.
+    pub fn phone_name(&self, fighter: usize) -> Option<&str> {
+        self.names[fighter].as_deref()
     }
 
     /// How far apart the fighters stand, in body heights between their

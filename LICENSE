@@ -10,4 +10,9 @@ The game is built on the Realistic Physics engine
 which is under its own licenses, given in that repository: the PolyForm
 Noncommercial License 1.0.0 or the PolyForm Small Business License 1.0.0.
 
+Two files of the Fight page are other people's work, under the MIT License:
+web/peerjs.min.js, PeerJS 1.5.5 (LICENSES/PeerJS-MIT.txt), which connects
+phones to the page, and web/qrcode.js, qrcode-generator 2.0.4
+(LICENSES/qrcode-generator-MIT.txt), which draws the QR code they scan.
+
 For any other use, ask the licensor through https://azizjonkasimov.github.io/#contact

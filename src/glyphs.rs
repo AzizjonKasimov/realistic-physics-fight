@@ -118,7 +118,9 @@ impl Glyph {
                     );
                 }
             }
-            Glyph::Face(PadKind::Other, face) => {
+            // A phone's buttons are never shown, as its presses never make
+            // the screen show a controller's; drawn as any other's.
+            Glyph::Face(PadKind::Other | PadKind::Phone, face) => {
                 let (spread, dot) = (size * 0.33, size * 0.15);
                 for (at, dx, dy) in [
                     (Face::Bottom, 0.0, 1.0),

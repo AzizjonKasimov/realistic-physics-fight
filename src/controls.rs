@@ -168,10 +168,16 @@ impl Controls {
 
     /// Whose buttons the screen shows for a second player and in its texts:
     /// the controller the left fighter's player uses, else the first
-    /// controller connected, if any is.
+    /// controller connected, if any is. A phone is never one: it has no
+    /// buttons the screen could name.
     pub fn connected_kind(&self) -> Option<PadKind> {
-        self.prompts
-            .or_else(|| self.pads.connected().first().map(|&(_, kind, _)| kind))
+        self.prompts.or_else(|| {
+            self.pads
+                .connected()
+                .into_iter()
+                .map(|(_, kind, _)| kind)
+                .find(|&kind| kind != PadKind::Phone)
+        })
     }
 
     /// Reads this frame's keys, the buttons under each finger, or under the
@@ -299,8 +305,22 @@ pub fn intents_from<P: Fn(KeyCode) -> bool, D: Fn(KeyCode) -> bool>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pads::tests::{pad, pulled, STILL};
+    use crate::pads::tests::{pad, phone, pulled, STILL};
     use crate::pads::{standard, Pad};
+
+    /// A phone never names the buttons the screen shows for a second
+    /// player, having none: with only phones connected, the keys' texts
+    /// stay, and a controller connected beside them names its own.
+    #[test]
+    fn a_phone_never_names_the_screens_buttons() {
+        let mut controls = Controls::default();
+        controls.pads.read(&[phone(32, LEFT, &[])]);
+        assert_eq!(controls.connected_kind(), None);
+        controls
+            .pads
+            .read(&[phone(32, LEFT, &[]), pad(0, PadKind::Xbox, &[], STILL)]);
+        assert_eq!(controls.connected_kind(), Some(PadKind::Xbox));
+    }
 
     /// What the buttons and the keys ask for, with no controller connected.
     fn intents_from<P: Fn(KeyCode) -> bool, D: Fn(KeyCode) -> bool>(

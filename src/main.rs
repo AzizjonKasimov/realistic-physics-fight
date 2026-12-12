@@ -103,6 +103,15 @@ async fn run() {
             shown = Some(layout.clone());
         }
         let intents = controls.read(&layout, &page::pads());
+        // Phones that joined from the page's QR code play under the names
+        // their players typed.
+        let mut names: [Option<String>; 2] = [None, None];
+        for (slot, fighter) in controls.pads.phones() {
+            if names[fighter].is_none() {
+                names[fighter] = Some(page::pad_name(slot).unwrap_or_else(|| "PHONE".to_string()));
+            }
+        }
+        game.set_phones(names);
         let again = intents.again && game.outcome().is_some();
         if intents.clicked || again {
             sound.click();

@@ -149,6 +149,34 @@ pub fn rumble(slot: u8, strong: f32, weak: f32, ms: u32) {
     platform::rumble(slot, strong, weak, ms);
 }
 
+/// The most letters a phone player's name shows with over its fighter.
+pub const NAME_LETTERS: usize = 12;
+
+/// The name the player of the phone in `slot` typed on it, as its
+/// fighter's tag shows it: letters, digits, and spaces only, in capitals
+/// (the tag's font draws no other letters), at most [`NAME_LETTERS`] of
+/// them; none if nothing is left.
+pub fn pad_name(slot: u8) -> Option<String> {
+    clean_name(&platform::pad_name(slot))
+}
+
+/// A typed name as a tag shows it (`pad_name`).
+pub fn clean_name(typed: &str) -> Option<String> {
+    let kept: String = typed
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == ' ')
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_uppercase()
+        .chars()
+        .take(NAME_LETTERS)
+        .collect();
+    let kept = kept.trim_end().to_string();
+    (!kept.is_empty()).then_some(kept)
+}
+
 /// Tells the page which fighter each controller plays (0 the left, 1 the
 /// right) and whose buttons the screen shows, for checks
 /// (`window.__fightPads`).
@@ -213,6 +241,7 @@ mod platform {
         fn fight_moves() -> u32;
         fn fight_pads(records: *mut u8, most: u32) -> u32;
         fn fight_rumble(slot: u32, strong: f32, weak: f32, ms: u32);
+        fn fight_pad_name(slot: u32, out: *mut u8, most: u32) -> u32;
         fn fight_pads_seen(json: *const u8, len: usize);
         fn fight_now() -> f64;
         fn fight_frame(steps: u32, stepping_ms: f64, drawing_ms: f64);
@@ -236,6 +265,17 @@ mod platform {
     pub fn rumble(slot: u8, strong: f32, weak: f32, ms: u32) {
         // SAFETY: as `pads`; it takes numbers only.
         unsafe { fight_rumble(u32::from(slot), strong, weak, ms) }
+    }
+
+    /// The name typed on the phone in `slot`, as the page has it: empty
+    /// for a controller.
+    pub fn pad_name(slot: u8) -> String {
+        let mut bytes = [0u8; 64];
+        // SAFETY: as `pads`: the page writes at most `most` bytes of UTF-8
+        // into the buffer it is given and returns how many.
+        let count =
+            unsafe { fight_pad_name(u32::from(slot), bytes.as_mut_ptr(), bytes.len() as u32) };
+        String::from_utf8_lossy(&bytes[..(count as usize).min(bytes.len())]).into_owned()
     }
 
     pub fn pads_seen(json: &str) {
@@ -286,10 +326,11 @@ mod platform {
     /// the page tells the game the opponent's level, 3 since it reads the
     /// game controllers, 4 since the game tells it how each frame went, 5
     /// since it tells it where the fighters stand, 6 since it tells it which
-    /// moves the fighters make.
+    /// moves the fighters make, 7 since it reads phones and their players'
+    /// names.
     #[no_mangle]
     pub extern "C" fn fight_crate_version() -> u32 {
-        6
+        7
     }
 }
 
@@ -322,6 +363,10 @@ mod platform {
 
     pub fn rumble(_slot: u8, _strong: f32, _weak: f32, _ms: u32) {}
 
+    pub fn pad_name(_slot: u8) -> String {
+        String::new()
+    }
+
     pub fn pads_seen(_json: &str) {}
 
     pub fn event(_name: &str) {}
@@ -329,4 +374,26 @@ mod platform {
     pub fn back() {}
 
     pub fn buttons(_json: &str) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean_name;
+
+    /// A phone player's typed name shows over the fighter in capitals,
+    /// with only letters, digits, and single spaces, at most twelve.
+    #[test]
+    fn a_typed_name_shows_in_capitals_with_plain_letters_only() {
+        assert_eq!(clean_name("  aziz  k. "), Some("AZIZ K".to_string()));
+        assert_eq!(
+            clean_name("Maximilian-Alexander"),
+            Some("MAXIMILIANAL".to_string())
+        );
+        assert_eq!(
+            clean_name("민수"),
+            None,
+            "letters the tag's font cannot draw"
+        );
+        assert_eq!(clean_name(""), None);
+    }
 }

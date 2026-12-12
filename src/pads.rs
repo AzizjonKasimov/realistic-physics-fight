@@ -14,6 +14,11 @@
 //! VIEW) moves the controller to the other fighter. The first controller
 //! plays the left fighter and a second the right; the keyboard keeps both
 //! of its halves.
+//!
+//! A phone that joined from the page's QR code (`web/phones.js`) comes in
+//! as a controller too, with the fighter the page gave it: it plays that
+//! fighter whatever else is connected, and its presses never change whose
+//! buttons the screen shows.
 
 use crate::controls::{Act, Hold};
 use crate::game::{Feel, LEFT, RIGHT};
@@ -41,6 +46,9 @@ pub enum PadKind {
     Xbox,
     /// Any other: its face buttons are shown by where they sit.
     Other,
+    /// A phone playing with its own buttons (`web/pad.html`), sent to the
+    /// page in the standard layout.
+    Phone,
 }
 
 impl PadKind {
@@ -48,12 +56,13 @@ impl PadKind {
     #[cfg(not(target_arch = "wasm32"))]
     pub const ALL: [PadKind; 3] = [PadKind::PlayStation, PadKind::Xbox, PadKind::Other];
 
-    /// The kind the page tells by its number: 1, 2, or 3.
+    /// The kind the page tells by its number: 1, 2, 3, or 4 for a phone.
     pub fn from_code(code: u8) -> Option<PadKind> {
         match code {
             1 => Some(PadKind::PlayStation),
             2 => Some(PadKind::Xbox),
             3 => Some(PadKind::Other),
+            4 => Some(PadKind::Phone),
             _ => None,
         }
     }
@@ -64,15 +73,19 @@ impl PadKind {
             PadKind::PlayStation => "playstation",
             PadKind::Xbox => "xbox",
             PadKind::Other => "other",
+            PadKind::Phone => "phone",
         }
     }
 
-    /// The name printed on its button that pauses.
+    /// The name printed on its button that pauses. A phone has none, and
+    /// the screen never shows a phone's buttons, so its names here are the
+    /// words on its own buttons.
     pub fn pause_name(self) -> &'static str {
         match self {
             PadKind::PlayStation => "OPTIONS",
             PadKind::Xbox => "MENU",
             PadKind::Other => "START",
+            PadKind::Phone => "PAUSE",
         }
     }
 
@@ -82,6 +95,7 @@ impl PadKind {
             PadKind::PlayStation => "CREATE",
             PadKind::Xbox => "VIEW",
             PadKind::Other => "SELECT",
+            PadKind::Phone => "SWITCH",
         }
     }
 
@@ -90,6 +104,7 @@ impl PadKind {
         match self {
             PadKind::Xbox => "LT",
             PadKind::PlayStation | PadKind::Other => "L2",
+            PadKind::Phone => "JAB",
         }
     }
 
@@ -97,6 +112,7 @@ impl PadKind {
         match self {
             PadKind::Xbox => "RT",
             PadKind::PlayStation | PadKind::Other => "R2",
+            PadKind::Phone => "CROSS",
         }
     }
 
@@ -106,6 +122,7 @@ impl PadKind {
         match self {
             PadKind::Xbox => "RB",
             PadKind::PlayStation | PadKind::Other => "R1",
+            PadKind::Phone => "BLOCK",
         }
     }
 }
@@ -157,12 +174,16 @@ pub struct Pad {
     /// How far the left and right triggers are pulled, from 0 to 1, in the
     /// standard layout.
     pub triggers: [f32; 2],
+    /// The fighter the page gave it, for a phone; none for a controller,
+    /// which gets one as it is first seen.
+    pub fighter: Option<usize>,
 }
 
 /// The bytes the page writes for each controller (`web/index.html`): its
-/// slot, its kind, 1 for a standard layout, one spare byte, its buttons as
-/// a little-endian u32, four little-endian f32 axes, and how far its two
-/// triggers are pulled as two more.
+/// slot, its kind, 1 for a standard layout, the fighter the page gave it
+/// (0 none, 1 the left, 2 the right), its buttons as a little-endian u32,
+/// four little-endian f32 axes, and how far its two triggers are pulled as
+/// two more.
 pub const RECORD: usize = 32;
 
 impl Pad {
@@ -179,6 +200,11 @@ impl Pad {
             buttons: u32::from_le_bytes(word(4)),
             axes: [8, 12, 16, 20].map(|at| f32::from_le_bytes(word(at))),
             triggers: [24, 28].map(|at| f32::from_le_bytes(word(at))),
+            fighter: match record[3] {
+                1 => Some(LEFT),
+                2 => Some(RIGHT),
+                _ => None,
+            },
         })
     }
 
@@ -284,7 +310,8 @@ pub struct Pads {
 impl Pads {
     /// What the controllers connected now (`pads`) ask for. A controller
     /// first seen plays the left fighter if no other controller does, and
-    /// the right otherwise; one that is gone is forgotten.
+    /// the right otherwise, and a phone the fighter the page gave it; one
+    /// that is gone is forgotten.
     pub fn read(&mut self, pads: &[Pad]) -> PadIntents {
         self.seen.retain(|seen| {
             pads.iter()
@@ -296,11 +323,12 @@ impl Pads {
             if self.seen.iter().any(|seen| seen.slot == pad.slot) {
                 continue;
             }
-            let fighter = if self.seen.iter().any(|seen| seen.fighter == LEFT) {
+            let first_free = if self.seen.iter().any(|seen| seen.fighter == LEFT) {
                 RIGHT
             } else {
                 LEFT
             };
+            let fighter = pad.fighter.unwrap_or(first_free);
             self.seen.push(Seen {
                 slot: pad.slot,
                 kind: pad.kind,
@@ -320,7 +348,11 @@ impl Pads {
             let ways = Ways::of(pad, buttons, seen.ways);
             let down = |button: u32| buttons & (1 << button) != 0;
             let pressed = |button: u32| down(button) && seen.buttons & (1 << button) == 0;
-            if pressed(standard::SELECT) {
+            // A phone plays the fighter the page gives it, now as ever;
+            // only a controller switches.
+            if let Some(given) = pad.fighter {
+                seen.fighter = given;
+            } else if pressed(standard::SELECT) {
                 seen.fighter = 1 - seen.fighter;
             }
             let fighter = seen.fighter;
@@ -346,7 +378,9 @@ impl Pads {
                 || (ways.right && !seen.ways.right)
                 || (ways.up && !seen.ways.up)
                 || (ways.down && !seen.ways.down);
-            if newly {
+            // A phone's press is not a controller's: the screen keeps showing
+            // the keys' or a controller's buttons, which a phone has none of.
+            if newly && seen.kind != PadKind::Phone {
                 intents.used[fighter] = Some(seen.kind);
             }
             seen.buttons = buttons;
@@ -361,6 +395,14 @@ impl Pads {
             .iter()
             .filter(move |seen| seen.fighter == fighter)
             .map(|seen| seen.slot)
+    }
+
+    /// The phones connected: each one's slot and the fighter it plays.
+    pub fn phones(&self) -> impl Iterator<Item = (u8, usize)> + '_ {
+        self.seen
+            .iter()
+            .filter(|seen| seen.kind == PadKind::Phone)
+            .map(|seen| (seen.slot, seen.fighter))
     }
 
     /// Each controller connected, in the order the game first saw them: its
@@ -387,6 +429,16 @@ pub mod tests {
             buttons: buttons.iter().fold(0, |bits, button| bits | 1 << button),
             axes,
             triggers: [0.0; 2],
+            fighter: None,
+        }
+    }
+
+    /// A phone in `slot`, given `fighter` by the page, with `buttons` down
+    /// in the standard layout.
+    pub fn phone(slot: u8, fighter: usize, buttons: &[u32]) -> Pad {
+        Pad {
+            fighter: Some(fighter),
+            ..pad(slot, PadKind::Phone, buttons, STILL)
         }
     }
 
@@ -416,6 +468,65 @@ pub mod tests {
         record[1] = 9;
         assert_eq!(Pad::from_record(&record), None, "an unknown kind");
         assert_eq!(Pad::from_record(&record[..10]), None, "a short record");
+    }
+
+    /// A phone's record carries the fighter the page gave it: 1 the left,
+    /// 2 the right, 0 none.
+    #[test]
+    fn a_phones_record_carries_its_fighter() {
+        let mut record = vec![32, 4, 1, 2];
+        record.extend((1u32 << standard::LEFT).to_le_bytes());
+        for axis in [0.0f32; 6] {
+            record.extend(axis.to_le_bytes());
+        }
+        assert_eq!(
+            Pad::from_record(&record),
+            Some(phone(32, RIGHT, &[standard::LEFT]))
+        );
+        record[3] = 1;
+        assert_eq!(
+            Pad::from_record(&record).map(|pad| pad.fighter),
+            Some(Some(LEFT))
+        );
+        record[3] = 0;
+        assert_eq!(Pad::from_record(&record).map(|pad| pad.fighter), Some(None));
+    }
+
+    /// A phone plays the fighter the page gave it, even as the first
+    /// controller seen, and a controller then takes the other fighter; the
+    /// phone follows the page when it gives it the other one. Its presses
+    /// play its fighter, toward the other fighter being left for the right
+    /// fighter, but never count as a controller's, and nothing on it
+    /// switches it.
+    #[test]
+    fn a_phone_plays_the_fighter_the_page_gave_it() {
+        let xbox = pad(0, PadKind::Xbox, &[], STILL);
+        let mut pads = Pads::default();
+        pads.read(&[phone(32, RIGHT, &[])]);
+        assert_eq!(pads.connected(), [(32, PadKind::Phone, RIGHT)]);
+        pads.read(&[phone(32, RIGHT, &[]), xbox]);
+        assert_eq!(
+            pads.connected(),
+            [(32, PadKind::Phone, RIGHT), (0, PadKind::Xbox, LEFT)]
+        );
+        let intents = pads.read(&[
+            phone(32, RIGHT, &[standard::LEFT, standard::PAD_LEFT]),
+            xbox,
+        ]);
+        assert!(intents.acts[RIGHT][Act::Jab.index()]);
+        assert!(
+            intents.walks[RIGHT][0],
+            "it did not step in toward the left"
+        );
+        assert_eq!(
+            intents.used,
+            [None, None],
+            "a phone's press counted as a controller's"
+        );
+        pads.read(&[phone(32, RIGHT, &[standard::SELECT]), xbox]);
+        assert_eq!(pads.phones().collect::<Vec<_>>(), [(32, RIGHT)]);
+        pads.read(&[phone(32, LEFT, &[])]);
+        assert_eq!(pads.phones().collect::<Vec<_>>(), [(32, LEFT)]);
     }
 
     /// A trigger counts as pulled past half way and as let go only below a

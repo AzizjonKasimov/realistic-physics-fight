@@ -390,12 +390,15 @@ pub fn draw_parts(game: &Game, layout: &Layout, held: &[Button], parts: Parts) {
 /// How long the card that ends a fight takes to show, in seconds.
 const ENDING_FADE_SECONDS: f64 = 0.25;
 
-/// Who plays the right fighter, as the screen names it.
-fn right_fighter(game: &Game) -> &'static str {
-    if game.second_player_plays() {
-        "PLAYER 2"
+/// Who plays the right fighter, as the screen names it: a phone's player by
+/// the name typed on the phone.
+fn right_fighter(game: &Game) -> String {
+    if let Some(name) = game.phone_name(RIGHT) {
+        name.to_string()
+    } else if game.second_player_plays() {
+        "PLAYER 2".to_string()
     } else {
-        "THE OPPONENT"
+        "THE OPPONENT".to_string()
     }
 }
 
@@ -407,7 +410,9 @@ fn draw_ending(game: &Game, layout: &Layout, outcome: Outcome, since: f64, palet
     let shown = (since / ENDING_FADE_SECONDS).min(1.0) as f32;
     let [yours, theirs] = game.bout.clean();
     let winner = |fighter: Option<usize>| match fighter {
-        Some(LEFT) => "YOU WIN".to_string(),
+        Some(LEFT) => game
+            .phone_name(LEFT)
+            .map_or_else(|| "YOU WIN".to_string(), |name| format!("{name} WINS")),
         Some(_) => format!("{} WINS", right_fighter(game)),
         None => "A DRAW".to_string(),
     };
@@ -467,7 +472,10 @@ fn draw_count(game: &Game, layout: &Layout, count: Count, palette: &Palette) {
         called.to_string()
     };
     let who = if count.down == LEFT {
-        "YOU ARE DOWN".to_string()
+        game.phone_name(LEFT).map_or_else(
+            || "YOU ARE DOWN".to_string(),
+            |name| format!("{name} IS DOWN"),
+        )
     } else {
         format!("{} IS DOWN", right_fighter(game))
     };
@@ -493,13 +501,16 @@ fn draw_count(game: &Game, layout: &Layout, count: Count, palette: &Palette) {
 /// punches in it, and when the next begins.
 fn draw_break(game: &Game, layout: &Layout, round: u32, palette: &Palette) {
     let [yours, theirs] = game.bout.clean_in(round);
-    let opponent = if game.second_player_plays() {
+    let you = game.phone_name(LEFT).unwrap_or("YOU");
+    let opponent = if let Some(name) = game.phone_name(RIGHT) {
+        name
+    } else if game.second_player_plays() {
         "PLAYER 2"
     } else {
         "OPPONENT"
     };
     let title = format!("END OF ROUND {round}");
-    let score = format!("YOU {yours} - {theirs} {opponent}, clean punches");
+    let score = format!("{you} {yours} - {theirs} {opponent}, clean punches");
     let next = format!(
         "round {} in {}",
         round + 1,
@@ -767,7 +778,7 @@ const TAG_GAP: f32 = 6.0;
 /// A tag over a fighter's head, where it is drawn, and how much strength
 /// the fighter's arms have left, from 1 fresh down.
 struct Tag {
-    text: &'static str,
+    text: String,
     accent: Color,
     x: f32,
     y: f32,
@@ -779,13 +790,15 @@ struct Tag {
 const STAMINA_HEIGHT: f32 = 5.0;
 const STAMINA_GAP: f32 = 3.0;
 
-/// Who plays `fighter`, as its tag names it, and the tag's colour.
-fn tag_name(game: &Game, fighter: usize, palette: &Palette) -> (&'static str, Color) {
-    match fighter {
+/// Who plays `fighter`, as its tag names it, and the tag's colour: a
+/// phone's player by the name typed on the phone.
+fn tag_name(game: &Game, fighter: usize, palette: &Palette) -> (String, Color) {
+    let (text, accent) = match fighter {
         LEFT => ("YOU", palette.tool_accent),
         _ if game.second_player_plays() => ("PLAYER 2", palette.hud_text),
         _ => ("OPPONENT", OPPONENT),
-    }
+    };
+    (game.phone_name(fighter).unwrap_or(text).to_string(), accent)
 }
 
 /// A tag over each fighter's head: who plays it, and under it a bar of how
@@ -801,7 +814,7 @@ fn draw_tags(game: &Game, view: rp::View, palette: &Palette) {
     let size = 16.0;
     let w = [LEFT, RIGHT]
         .map(|fighter| {
-            measure_text(tag_name(game, fighter, palette).0, None, size as u16, 1.0).width
+            measure_text(&tag_name(game, fighter, palette).0, None, size as u16, 1.0).width
         })
         .into_iter()
         .fold(0.0, f32::max)
@@ -837,9 +850,9 @@ fn draw_tags(game: &Game, view: rp::View, palette: &Palette) {
     for tag in &tags {
         draw_rectangle(tag.x, tag.y, tag.w, TAG_HEIGHT, palette.hud_back);
         draw_rectangle_lines(tag.x, tag.y, tag.w, TAG_HEIGHT, 1.5, tag.accent);
-        let text_w = measure_text(tag.text, None, size as u16, 1.0).width;
+        let text_w = measure_text(&tag.text, None, size as u16, 1.0).width;
         draw_text(
-            tag.text,
+            &tag.text,
             tag.x + (tag.w - text_w) * 0.5,
             tag.y + TAG_HEIGHT * 0.5 + 5.5,
             size,

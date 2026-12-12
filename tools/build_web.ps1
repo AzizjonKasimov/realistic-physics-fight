@@ -9,7 +9,9 @@ filled in (from Cargo.toml, the engine Cargo pins, and CHANGELOG.md), the
 wasm, the two scripts that ship in crates, miniquad's loader (gl.js, with
 the slash and quote keys' codes corrected) and the engine's patched quad-snd
 audio plugin (audio.js), and the page's own
-dualsense.js, which drives a DualSense directly for its rumble. The engine's site
+dualsense.js, which drives a DualSense directly for its rumble, and for phones
+as controllers phones.js, PeerJS (peerjs.min.js), qrcode.js, and the phones'
+own page, pad.html. The engine's site
 serves this folder as its /fight/ page, beside the sandbox; the page reaches
 the site's own visit counting, app manifest, and icons one folder up.
 
@@ -144,6 +146,12 @@ foreach ($script in @(@{ Package = "miniquad"; File = "js/gl.js" }, @{ Package =
 }
 # The page's own script that drives a DualSense directly, for its rumble.
 Copy-Item -LiteralPath (Join-Path $repoRoot "web/dualsense.js") -Destination $siteDir
+# Phones as controllers: the page's side (phones.js), PeerJS, which connects
+# the phones, and qrcode.js, which draws the code they scan (both MIT, in
+# LICENSES/); pad.html, the phones' own page, is written below.
+foreach ($script in @("phones.js", "peerjs.min.js", "qrcode.js")) {
+    Copy-Item -LiteralPath (Join-Path $repoRoot "web/$script") -Destination $siteDir
+}
 
 # A returning visitor's browser may hold the last build's files for a while,
 # so each URL carries its content's hash and every build loads its own.
@@ -159,6 +167,9 @@ $replacements = @(
     @{ From = 'src="gl.js"'; To = "src=`"gl.js?v=$(Get-Stamp 'gl.js')`""; Count = 1 },
     @{ From = 'src="audio.js"'; To = "src=`"audio.js?v=$(Get-Stamp 'audio.js')`""; Count = 1 },
     @{ From = 'src="dualsense.js"'; To = "src=`"dualsense.js?v=$(Get-Stamp 'dualsense.js')`""; Count = 1 },
+    @{ From = 'src="peerjs.min.js"'; To = "src=`"peerjs.min.js?v=$(Get-Stamp 'peerjs.min.js')`""; Count = 1 },
+    @{ From = 'src="qrcode.js"'; To = "src=`"qrcode.js?v=$(Get-Stamp 'qrcode.js')`""; Count = 1 },
+    @{ From = 'src="phones.js"'; To = "src=`"phones.js?v=$(Get-Stamp 'phones.js')`""; Count = 1 },
     @{ From = 'load("realistic_physics_fight.wasm")'; To = "load(`"realistic_physics_fight.wasm?v=$(Get-Stamp 'realistic_physics_fight.wasm')`")"; Count = 1 }
 )
 foreach ($replacement in $replacements) {
@@ -169,6 +180,14 @@ foreach ($replacement in $replacements) {
     $page = $page.Replace($replacement.From, $replacement.To)
 }
 [IO.File]::WriteAllText((Join-Path $siteDir "index.html"), $page, [Text.UTF8Encoding]::new($false))
+
+# The phones' own page loads PeerJS by its content's hash too.
+$padPage = [IO.File]::ReadAllText((Join-Path $repoRoot "web/pad.html"))
+$padFrom = 'src="peerjs.min.js"'
+$found = ([regex]::Matches($padPage, [regex]::Escape($padFrom))).Count
+if ($found -ne 1) { throw "web/pad.html should contain $padFrom once, found $found." }
+$padPage = $padPage.Replace($padFrom, "src=`"peerjs.min.js?v=$(Get-Stamp 'peerjs.min.js')`"")
+[IO.File]::WriteAllText((Join-Path $siteDir "pad.html"), $padPage, [Text.UTF8Encoding]::new($false))
 
 $wasmKb = (Get-Item -LiteralPath (Join-Path $siteDir "realistic_physics_fight.wasm")).Length / 1KB
 Write-Host ""

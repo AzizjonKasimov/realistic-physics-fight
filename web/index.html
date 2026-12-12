@@ -132,6 +132,18 @@
   .pads.connected { border-left-color: var(--accent); background: rgba(255, 188, 66, 0.10); color: var(--text); }
   .pads.offer { margin-top: 6px; border-left-color: var(--accent); color: var(--text); }
   .pads[hidden], #rumble-offer[hidden] { display: none; }
+  /* Phones as controllers (phones.js): the QR code they scan, large enough
+     to scan from a few steps away on a big screen, and who has joined. */
+  .phones { margin: 12px 0 0; padding: 8px 12px; border-left: 3px solid var(--accent); }
+  .phones p { margin: 0 0 6px; }
+  .phones-qr { width: min(320px, 76vw); margin: 10px auto 6px; padding: 8px; background: #fff; }
+  .phones-qr svg { display: block; width: 100%; height: auto; }
+  .phones-link { font-size: 12px; color: var(--muted); word-break: break-all; text-align: center; }
+  .phones-players { margin: 8px 0 6px; padding: 0; list-style: none; }
+  .phones-players li { margin: 2px 0; font-weight: 600; }
+  .phones-players li.free { font-weight: 400; color: var(--muted); }
+  .phones-note { font-size: 13px; color: var(--muted); }
+  .phones-problem { color: #ff8a80; }
   .rumble {
     margin: 4px 2px 0;
     padding: 3px 12px;
@@ -263,6 +275,18 @@
     <!-- Shown for a DualSense this browser cannot rumble by itself, which the
          page can drive directly once the player picks it (dualsense.js). -->
     <p class="pads offer" id="rumble-card" hidden>Your DualSense can rumble here after one step, done once: <button type="button" class="rumble" id="rumble-card-button">Turn on rumble</button> and pick it in the window your browser opens. <span id="rumble-card-problem"></span></p>
+    <!-- Phones as controllers (phones.js): the QR code they scan once the
+         button is pressed, and who has joined as which fighter. -->
+    <div class="phones" id="phones">
+      <p>Two people can play with their phones as controllers, looking at this screen. <button type="button" class="rumble" id="phones-button">Show the QR code</button></p>
+      <div id="phones-panel" hidden>
+        <div class="phones-qr" id="phones-qr"></div>
+        <p class="phones-link" id="phones-link"></p>
+        <ul class="phones-players" id="phones-players"></ul>
+        <p class="phones-note">Each player scans the code with their phone's camera and types a name. It works best when the phones are on the same Wi-Fi as this screen.</p>
+      </div>
+      <p class="phones-problem" id="phones-problem" hidden></p>
+    </div>
     <!-- The .pad cells show a connected controller's buttons, drawn for its
          kind; .with-pad text shows only then. -->
     <dl class="controls">
@@ -276,6 +300,7 @@
       <dt>M</dt><dt class="pad"></dt><dd>Sound on or off</dd>
       <dt>Level</dt><dt class="pad"></dt><dd>The button at the top starts a new fight against the next level of opponent</dd>
       <dt>Touch</dt><dt class="pad"></dt><dd>Your moves are buttons: steps, lean back, and duck at the bottom left, jab, cross, and block at the bottom right</dd>
+      <dt>Phones</dt><dt class="pad"></dt><dd>Two phones can be the controllers: press Show the QR code above, and each player scans it. The first plays the left fighter, the second the right</dd>
     </dl>
     <section class="about" aria-labelledby="about-title">
       <h2 id="about-title">About</h2>
@@ -292,7 +317,7 @@
       <ul class="news"></ul>
       <p class="footer">Engine <span class="engine-version"></span>.</p>
     </section>
-    <p class="footer">The game runs entirely on your device. Visits are counted anonymously with GoatCounter, without cookies. To count returning visitors, your browser keeps only the time of your first and last visit, for up to 13 months.</p>
+    <p class="footer">The game runs entirely on your device. Phones you add as controllers connect straight to it, after PeerJS's free public server introduces them; what you press on them goes to this device only. Visits are counted anonymously with GoatCounter, without cookies. To count returning visitors, your browser keeps only the time of your first and last visit, for up to 13 months.</p>
   </div>
 </div>
 
@@ -308,6 +333,12 @@
 <!-- A DualSense driven directly, for the rumble Chrome and Edge on Windows
      cannot give it through the Gamepad API. -->
 <script src="dualsense.js"></script>
+<!-- Phones as controllers: PeerJS connects them (MIT, LICENSES/PeerJS-MIT.txt),
+     qrcode.js draws the code they scan (MIT, LICENSES/qrcode-generator-MIT.txt),
+     and phones.js is the page's side of it. -->
+<script src="peerjs.min.js"></script>
+<script src="qrcode.js"></script>
+<script src="phones.js"></script>
 <!-- The site's visit counting, shared with the sandbox; its events here are
      named fight-start, fight-loaded, and so on. -->
 <script src="../analytics.js" data-events="fight-"></script>
@@ -413,9 +444,51 @@
     // secure page (HTTPS, or this computer).
     const pads = gamePads();
 
+    // Phones as controllers (phones.js): the start card's button shows the
+    // QR code they scan, and the card says who has joined as which fighter.
+    (function phonesOnTheCard() {
+      const phones = window.fightPhones;
+      if (!phones) {
+        document.getElementById("phones").hidden = true;
+        return;
+      }
+      const button = document.getElementById("phones-button");
+      const panel = document.getElementById("phones-panel");
+      const qr = document.getElementById("phones-qr");
+      const link = document.getElementById("phones-link");
+      const list = document.getElementById("phones-players");
+      const problemLine = document.getElementById("phones-problem");
+      let shownUrl = "";
+      button.addEventListener("click", function () {
+        phones.start();
+      });
+      phones.watch(function (now) {
+        button.hidden = now.state === "ready";
+        button.disabled = now.state === "starting";
+        button.textContent = now.state === "starting" ? "Getting the QR code…"
+          : now.state === "failed" ? "Try again" : "Show the QR code";
+        panel.hidden = now.state !== "ready";
+        if (now.joinUrl && now.joinUrl !== shownUrl) {
+          shownUrl = now.joinUrl;
+          qr.innerHTML = phones.qrSvg(now.joinUrl);
+          link.textContent = now.joinUrl;
+        }
+        list.textContent = "";
+        ["Left fighter", "Right fighter"].forEach(function (label, side) {
+          const item = document.createElement("li");
+          const name = now.players[side];
+          item.textContent = label + ": " + (name || "waiting for a phone");
+          item.className = name ? "" : "free";
+          list.appendChild(item);
+        });
+        problemLine.hidden = !now.problem;
+        problemLine.textContent = now.problem;
+      });
+    })();
+
     miniquad_add_plugin({
       name: "fight",
-      version: 6,
+      version: 7,
       register_plugin: function (importObject) {
         // The game tells the page what players do, each once, for the
         // site's visit counts. Defined here rather than in analytics.js, so
@@ -449,6 +522,14 @@
         };
         importObject.env.fight_rumble = function (slot, strong, weak, ms) {
           pads.rumble(slot, strong, weak, ms);
+        };
+        // The name typed on the phone in `slot` (phones.js), written as
+        // UTF-8 at `at`, at most `most` bytes; returns how many.
+        importObject.env.fight_pad_name = function (slot, at, most) {
+          const name = window.fightPhones ? window.fightPhones.nameOf(slot) : "";
+          const bytes = new TextEncoder().encode(name).subarray(0, most);
+          new Uint8Array(wasm_memory.buffer, at, bytes.length).set(bytes);
+          return bytes.length;
         };
         // Which fighter each controller plays, for checks.
         importObject.env.fight_pads_seen = function (ptr, len) {
@@ -712,7 +793,7 @@
           };
         }).concat(directPads().map(function (pad) {
           return { slot: pad.slot, kind: 1, standard: true, buttons: pad.buttons, axes: pad.axes, triggers: pad.triggers };
-        }));
+        })).concat(window.fightPhones ? window.fightPhones.records() : []);
         const memory = new DataView(wasm_memory.buffer);
         let count = 0;
         let downs = 0;
@@ -725,7 +806,9 @@
           memory.setUint8(record, pad.slot & 255);
           memory.setUint8(record + 1, pad.kind);
           memory.setUint8(record + 2, pad.standard ? 1 : 0);
-          memory.setUint8(record + 3, 0);
+          // The fighter the page gave it, for a phone: 1 the left, 2 the
+          // right; 0 for a controller, which the game gives one itself.
+          memory.setUint8(record + 3, pad.fighter || 0);
           memory.setUint32(record + 4, pad.buttons, true);
           pad.axes.forEach(function (value, axis) {
             memory.setFloat32(record + 8 + axis * 4, value, true);
@@ -772,6 +855,10 @@
       // effect replaces the last.
       const rumbling = {};
       function rumble(slot, strong, weak, ms) {
+        // A phone vibrates instead, where it can (phones.js).
+        if (window.fightPhones && window.fightPhones.rumble(slot, strong, weak, ms)) {
+          return;
+        }
         if (direct && direct.rumble(slot, strong, weak, ms)) {
           return;
         }
