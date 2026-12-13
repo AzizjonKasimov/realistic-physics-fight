@@ -3,6 +3,10 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.11.1 (2026-12-13)
+
+- A shorter start card: the controls, the rules, About, and what is new fold away under Start, one tap each.
+
 ## v0.11 (2026-12-13)
 
 - Play with phones: press Show the QR code on the start card, and two people scan it and box with their phones as controllers, looking at this screen.
