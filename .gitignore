@@ -1,2 +1,4 @@
 target/
 output/
+# wrangler's local cache beside the relay Worker (relay/deploy.ps1)
+.wrangler/

@@ -325,7 +325,7 @@
         <div class="phones-qr" id="phones-qr"></div>
         <p class="phones-link" id="phones-link"></p>
         <ul class="phones-players" id="phones-players"></ul>
-        <p class="phones-note">Each player scans the code with their phone's camera and types a name. It works best when the phones are on the same Wi-Fi as this screen.</p>
+        <p class="phones-note">Each player scans the code with their phone's camera and types a name. Any Wi-Fi or mobile data works.</p>
       </div>
       <p class="phones-problem" id="phones-problem" hidden></p>
     </div>
@@ -371,7 +371,7 @@
           <li><a href="https://github.com/AzizjonKasimov/realistic-physics-fight" target="_blank" rel="noopener">Game source</a></li>
           <li><a href="https://github.com/AzizjonKasimov/realistic-human-body-deformation-physics" target="_blank" rel="noopener">Engine source</a></li>
         </ul>
-        <p class="fine">The game runs entirely on your device. Phones you add as controllers connect straight to it, after PeerJS's free public server introduces them; what you press on them goes to this device only. Visits are counted anonymously with GoatCounter, without cookies. To count returning visitors, your browser keeps only the time of your first and last visit, for up to 13 months.</p>
+        <p class="fine">The game runs entirely on your device. Phones you add as controllers connect to it after PeerJS's free public server introduces them: straight when the network allows it, or else through Cloudflare's relay, which passes the data along encrypted and cannot read it. What you press on them goes to this device only. Visits are counted anonymously with GoatCounter, without cookies. To count returning visitors, your browser keeps only the time of your first and last visit, for up to 13 months.</p>
       </div>
     </details>
     <details class="fold">
@@ -399,9 +399,12 @@
      cannot give it through the Gamepad API. -->
 <script src="dualsense.js"></script>
 <!-- Phones as controllers: PeerJS connects them (MIT, LICENSES/PeerJS-MIT.txt),
-     qrcode.js draws the code they scan (MIT, LICENSES/qrcode-generator-MIT.txt),
-     and phones.js is the page's side of it. -->
+     relay.js gets the relay that passes their messages along when they
+     cannot reach this page straight, qrcode.js draws the code they scan
+     (MIT, LICENSES/qrcode-generator-MIT.txt), and phones.js is the page's
+     side of it. -->
 <script src="peerjs.min.js"></script>
+<script src="relay.js"></script>
 <script src="qrcode.js"></script>
 <script src="phones.js"></script>
 <!-- The site's visit counting, shared with the sandbox; its events here are

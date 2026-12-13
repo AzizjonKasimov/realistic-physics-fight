@@ -1,11 +1,12 @@
 // Phones as controllers (since Fight v0.11). The start card's "Show the QR
 // code" shows a code that opens pad.html on a phone. Up to two phones join,
 // the first as the left fighter and the next as the right, and each sends
-// what is held on its buttons straight to this page over WebRTC. PeerJS
+// what is held on its buttons to this page over WebRTC. PeerJS
 // (peerjs.min.js) sets the link up: its free public server only introduces
-// a phone to this page, and nothing the phone sends goes through it. A
-// phone connects most surely on the same Wi-Fi as this page, since some
-// mobile networks let no device be reached straight.
+// a phone to this page, and nothing the phone sends goes through it. The
+// phone and this page talk straight to each other when the network lets
+// them, and through Cloudflare's relay when it does not (relay.js), so a
+// phone joins from any Wi-Fi or from mobile data.
 //
 // The game reads each phone as a controller with its fighter fixed
 // (src/pads.rs, PadKind::Phone), through the page's controller records
@@ -103,29 +104,63 @@
     return id;
   }
 
+  // The relay's passwords last a day (relay.js), so a page left open takes
+  // fresh ones for the links still to come every few hours.
+  const FRESH_MS = 6 * 60 * 60 * 1000;
+  let fresh = null;
+  function keepFresh() {
+    clearInterval(fresh);
+    fresh = setInterval(function () {
+      if (!peer || peer.destroyed) {
+        clearInterval(fresh);
+        return;
+      }
+      window.fightRelay.config().then(function (result) {
+        // PeerJS reads these settings each time a phone links.
+        if (result.relay && peer && !peer.destroyed) {
+          peer.options.config = result.config;
+        }
+      });
+    }, FRESH_MS);
+  }
+
   // Starts listening for phones, once: the QR code shows once the public
   // server has given this page its name.
   function start() {
-    if (peer && !peer.destroyed && state !== "failed") {
+    if (state === "starting" || (peer && !peer.destroyed && state !== "failed")) {
       tell();
       return;
     }
-    if (typeof Peer === "undefined") {
+    if (typeof Peer === "undefined" || !window.fightRelay) {
       state = "failed";
       problem = "The phone link did not load. Check this device's internet connection, then reload the page.";
       tell();
       return;
     }
+    if (peer && !peer.destroyed) {
+      peer.destroy();
+    }
     state = "starting";
     problem = "";
     tell();
-    peer = new Peer(newId(), { debug: 0 });
+    window.fightRelay.config().then(function (result) {
+      listen(result.config);
+    });
+  }
+
+  // Listens under a new name, with the links' settings from relay.js.
+  function listen(config) {
+    peer = new Peer(newId(), { debug: 0, config: config });
     peer.on("open", function (id) {
-      joinUrl = new URL("pad.html?host=" + encodeURIComponent(id), location.href).href;
+      // A check that sends every link through the relay (?relay) sends the
+      // phones' links through it too.
+      const address = "pad.html?host=" + encodeURIComponent(id) + (window.fightRelay.relayOnly ? "&relay" : "");
+      joinUrl = new URL(address, location.href).href;
       state = "ready";
       problem = "";
       tell();
       event("phones-shown");
+      keepFresh();
     });
     peer.on("connection", accept);
     peer.on("disconnected", function () {
@@ -144,8 +179,7 @@
       if (type === "unavailable-id") {
         // Another page took this name first: pick another.
         peer.destroy();
-        peer = null;
-        start();
+        listen(config);
         return;
       }
       const words = type === "browser-incompatible"

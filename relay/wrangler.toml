@@ -1,0 +1,7 @@
+# The Fight page's relay passwords (worker.js), which deploy.ps1 puts on
+# Cloudflare. The relay's key reaches the Worker only as two secrets,
+# TURN_KEY_ID and TURN_KEY_API_TOKEN, from Bitwarden; never in this file.
+name = "fight-relay"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true

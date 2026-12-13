@@ -151,7 +151,6 @@
     <input id="name" type="text" maxlength="12" autocomplete="nickname" autocapitalize="characters" spellcheck="false" placeholder="Your name" aria-label="Your name">
     <button class="action" id="join-button" type="button">Join</button>
     <p class="muted" id="status" aria-live="polite"></p>
-    <p class="muted">Works best when your phone is on the same Wi-Fi as the big screen.</p>
   </section>
 
   <section class="screen" id="note">
@@ -183,6 +182,7 @@
 </main>
 
 <script src="peerjs.min.js"></script>
+<script src="relay.js"></script>
 <script>
   (function () {
     "use strict";
@@ -194,8 +194,9 @@
     // How often the phone tells the screen what is held even when nothing
     // changed, so the screen knows it is still there (phones.js, SILENT_MS).
     const BEAT_MS = 300;
-    // How long a phone waits for the screen before saying it cannot reach it.
-    const REACH_MS = 12000;
+    // How long a phone waits for its link to the screen to open before it
+    // says what stopped it.
+    const REACH_MS = 15000;
 
     const host = new URLSearchParams(location.search).get("host");
     const screens = ["join", "note", "pad"].map(function (id) { return document.getElementById(id); });
@@ -212,6 +213,9 @@
     let beat = null;
     let reachTimer = null;
     let wakeLock = null;
+    // Counts the links tried, so that an event from a link given up on is
+    // not heard.
+    let attempts = 0;
 
     function show(id) {
       screens.forEach(function (screen) { screen.classList.toggle("shown", screen.id === id); });
@@ -249,6 +253,7 @@
     }
 
     function stop() {
+      attempts += 1;
       clearInterval(beat);
       clearTimeout(reachTimer);
       beat = null;
@@ -265,28 +270,58 @@
       conn = null;
     }
 
+    const NO_INTERNET = ["Can't reach the internet",
+      "Your phone could not reach the server that introduces it to the big screen. Check your phone's internet connection, then try again."];
+
     function connect() {
       stop();
+      const mine = attempts;
       joinButton.disabled = true;
       status.textContent = "Connecting to the big screen…";
-      if (typeof Peer === "undefined") {
+      if (typeof Peer === "undefined" || !window.fightRelay) {
         joinButton.disabled = false;
         status.textContent = "The page did not load fully. Check your internet connection and reload it.";
         return;
       }
-      peer = new Peer(undefined, { debug: 0 });
+      // The relay's passwords first (relay.js), so that the link can go
+      // through the relay where the phone cannot reach the screen straight.
+      window.fightRelay.config().then(function (result) {
+        if (mine === attempts) {
+          link(result.config, result.relay, mine);
+        }
+      });
+    }
+
+    function link(config, viaRelay, mine) {
+      function current() {
+        return mine === attempts;
+      }
+      let reachedServer = false;
+      peer = new Peer(undefined, { debug: 0, config: config });
       reachTimer = setTimeout(function () {
-        stop();
-        note("Can't reach the screen", "Is your phone on the same Wi-Fi as the big screen? Join that Wi-Fi, then try again.", true);
+        if (current()) {
+          giveUp(reachedServer, viaRelay);
+        }
       }, REACH_MS);
       peer.on("open", function () {
+        if (!current()) {
+          return;
+        }
+        reachedServer = true;
         conn = peer.connect(host, { reliable: true, serialization: "json" });
         conn.on("open", function () {
           send({ t: "join", name: nameInput.value });
         });
         conn.on("data", heard);
+        conn.on("error", function () {
+          // The link could not be made (PeerJS: negotiation-failed): say
+          // so now rather than at the end of the wait.
+          if (current() && side === null) {
+            giveUp(reachedServer, viaRelay);
+          }
+        });
         conn.on("close", function () {
-          if (side !== null) {
+          if (current() && side !== null) {
             stop();
             side = null;
             note("Disconnected", "The link to the big screen closed.", true);
@@ -294,17 +329,37 @@
         });
       });
       peer.on("error", function (error) {
+        // Once playing, the link to the screen no longer needs the server
+        // that introduced them: losing it changes nothing.
+        if (!current() || side !== null) {
+          return;
+        }
         const type = error && error.type;
         stop();
-        side = null;
         if (type === "peer-unavailable") {
           note("The game is not there", "The big screen's game was closed or reloaded. Scan its QR code again.", false);
         } else if (type === "browser-incompatible") {
           note("Can't play here", "This browser cannot connect to the game. Try Chrome or Safari.", false);
         } else {
-          note("Can't reach the screen", "Check your phone's internet connection, then try again.", true);
+          note(NO_INTERNET[0], NO_INTERNET[1], true);
         }
       });
+    }
+
+    // A link that never opened: how far it got tells what stopped it.
+    function giveUp(reachedServer, viaRelay) {
+      const answered = Boolean(conn && conn.peerConnection && conn.peerConnection.remoteDescription);
+      stop();
+      side = null;
+      if (!reachedServer) {
+        note(NO_INTERNET[0], NO_INTERNET[1], true);
+      } else if (!answered) {
+        note("The big screen did not answer", "Is the game still open on the big screen? Scan its QR code again.", false);
+      } else if (viaRelay) {
+        note("Can't link to the big screen", "Your phone found the big screen but could not link to it. Try again, or switch between Wi-Fi and mobile data.", true);
+      } else {
+        note("Can't link to the big screen", "Your phone found the big screen but could not link to it. Join the same Wi-Fi as the big screen, then try again.", true);
+      }
     }
 
     function heard(message) {
