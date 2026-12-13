@@ -58,26 +58,29 @@
     background: radial-gradient(ellipse at center, #1d1a1b 0%, var(--bg) 70%);
   }
   #gate[hidden], #status[hidden], #perf[hidden] { display: none; }
+  /* The start card shows only what a player needs first: what it is, the
+     warning, the two choices, and Start; the rest folds away below. */
   .card {
     width: 100%;
-    max-width: 560px;
+    max-width: 480px;
     margin: auto;
-    padding: 28px;
+    padding: 28px 28px 22px;
     box-sizing: border-box;
     background: var(--panel);
-    border: 1px solid var(--border);
+    border: 1px solid rgba(118, 97, 83, 0.45);
     border-top: 2px solid var(--accent);
   }
-  h1 { margin: 0 0 4px; font-size: 26px; letter-spacing: 0.02em; }
-  h1 .version { margin-left: 4px; font-size: 15px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
-  .tagline { margin: 0 0 16px; color: var(--muted); }
+  h1 { margin: 0; font-size: 28px; line-height: 1.2; letter-spacing: 0.01em; }
+  h1 .version { margin-left: 6px; font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
+  .tagline { margin: 6px 0 14px; color: var(--muted); }
   .warning {
     margin: 0 0 20px;
-    padding: 10px 14px;
-    border-left: 3px solid var(--blood);
-    background: rgba(190, 22, 26, 0.12);
+    padding: 0 0 0 10px;
+    border-left: 2px solid var(--blood);
+    font-size: 13px;
+    color: var(--muted);
   }
-  .warning strong { color: #ff8a80; }
+  .warning strong { color: #ff8a80; font-weight: 600; }
   #start {
     width: 100%;
     padding: 14px;
@@ -98,6 +101,10 @@
   .level legend {
     margin: 0 0 6px;
     padding: 0;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
     color: var(--muted);
   }
   .level .choices { display: flex; gap: 6px; }
@@ -123,27 +130,50 @@
   }
   .level input:focus-visible + span { outline: 2px solid var(--text); outline-offset: 2px; }
   .moves-note { margin: 6px 0 0; font-size: 0.85em; opacity: 0.8; }
+  /* Other ways to play, in two quiet lines under Start: a game controller,
+     whose line turns into who plays which fighter once one is connected,
+     and phones as controllers. */
   .pads {
-    margin: 12px 0 0;
-    padding: 8px 12px;
-    border-left: 3px solid var(--border);
+    margin: 14px 0 0;
+    padding: 0 0 0 10px;
+    border-left: 2px solid rgba(118, 97, 83, 0.6);
+    font-size: 13px;
     color: var(--muted);
   }
-  .pads.connected { border-left-color: var(--accent); background: rgba(255, 188, 66, 0.10); color: var(--text); }
-  .pads.offer { margin-top: 6px; border-left-color: var(--accent); color: var(--text); }
+  .pads.connected { padding: 8px 12px; border-left-color: var(--accent); background: rgba(255, 188, 66, 0.10); font-size: 14px; color: var(--text); }
+  .pads.offer { margin-top: 8px; padding: 8px 12px; border-left-color: var(--accent); font-size: 14px; color: var(--text); }
   .pads[hidden], #rumble-offer[hidden] { display: none; }
   /* Phones as controllers (phones.js): the QR code they scan, large enough
      to scan from a few steps away on a big screen, and who has joined. */
-  .phones { margin: 12px 0 0; padding: 8px 12px; border-left: 3px solid var(--accent); }
-  .phones p { margin: 0 0 6px; }
-  .phones-qr { width: min(320px, 76vw); margin: 10px auto 6px; padding: 8px; background: #fff; }
+  .phones {
+    margin: 8px 0 0;
+    padding: 0 0 0 10px;
+    border-left: 2px solid rgba(118, 97, 83, 0.6);
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .phones p { margin: 0; }
+  .phones-qr { width: min(320px, 76vw); margin: 12px auto 6px; padding: 8px; background: #fff; }
   .phones-qr svg { display: block; width: 100%; height: auto; }
   .phones-link { font-size: 12px; color: var(--muted); word-break: break-all; text-align: center; }
-  .phones-players { margin: 8px 0 6px; padding: 0; list-style: none; }
+  .phones-players { margin: 8px 0 6px; padding: 0; list-style: none; font-size: 14px; color: var(--text); }
   .phones-players li { margin: 2px 0; font-weight: 600; }
   .phones-players li.free { font-weight: 400; color: var(--muted); }
-  .phones-note { font-size: 13px; color: var(--muted); }
-  .phones-problem { color: #ff8a80; }
+  .phones-note { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
+  .phones-problem { margin-top: 6px; color: #ff8a80; }
+  .secondary {
+    margin: 0 0 0 6px;
+    padding: 2px 10px;
+    font: inherit;
+    font-weight: 600;
+    color: var(--accent);
+    background: transparent;
+    border: 1px solid var(--accent);
+    cursor: pointer;
+  }
+  .secondary:hover, .secondary:focus-visible { background: rgba(255, 188, 66, 0.12); outline: 2px solid var(--text); outline-offset: 2px; }
+  .secondary:disabled { opacity: 0.6; cursor: default; }
+  .secondary[hidden] { display: none; }
   .rumble {
     margin: 4px 2px 0;
     padding: 3px 12px;
@@ -178,11 +208,35 @@
     cursor: pointer;
   }
   .pads svg, .controls svg { vertical-align: middle; }
+  /* Controls, Rules, About and What's new, each one tap away. */
+  .folds { margin: 22px 0 0; border-top: 1px solid rgba(118, 97, 83, 0.35); }
+  .fold { border-bottom: 1px solid rgba(118, 97, 83, 0.35); }
+  .fold > summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 11px 2px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--muted);
+    list-style: none;
+    cursor: pointer;
+  }
+  .fold > summary::-webkit-details-marker { display: none; }
+  .fold > summary::after { content: "+"; font-size: 18px; font-weight: 400; line-height: 1; }
+  .fold[open] > summary::after { content: "\2212"; }
+  .fold > summary:hover, .fold[open] > summary { color: var(--text); }
+  .fold > summary:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  .fold-body { padding: 0 2px 16px; font-size: 14px; }
+  .fold-body p { margin: 0 0 8px; }
+  .fold-body a { color: var(--accent); }
+  .rules { margin: 0; padding-left: 18px; color: var(--muted); }
+  .rules li { margin: 0 0 4px; }
   .controls {
     display: grid;
     grid-template-columns: auto 1fr;
     gap: 4px 14px;
-    margin: 20px 0 0;
+    margin: 0;
     color: var(--muted);
   }
   .controls dt { color: var(--text); font-weight: 600; white-space: nowrap; }
@@ -192,33 +246,21 @@
   .has-pad .controls { grid-template-columns: auto auto 1fr; align-items: center; }
   .has-pad .controls .pad { display: flex; gap: 4px; align-items: center; }
   .has-pad .controls .with-pad { display: inline; }
-  .about {
-    margin: 20px 0 0;
-    padding: 16px 0 0;
-    border-top: 1px solid rgba(118, 97, 83, 0.5);
-  }
-  .about h2 {
-    margin: 0 0 6px;
-    font-size: 13px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--muted);
-  }
-  .about h2 .version { text-transform: none; }
-  .about p { margin: 0 0 8px; }
-  .about a { color: var(--accent); }
-  .news { margin: 0; padding-left: 20px; }
+  .news { margin: 0; padding-left: 18px; }
   .news li { margin: 0 0 4px; }
   .links {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px 20px;
-    margin: 12px 0 0;
+    gap: 6px 18px;
+    margin: 10px 0 0;
     padding: 0;
     list-style: none;
     font-weight: 600;
   }
-  .footer { margin: 18px 0 0; font-size: 13px; color: var(--muted); }
+  .fine { margin: 12px 0 0; font-size: 12px; color: var(--muted); }
+  .credit { margin: 16px 0 0; font-size: 13px; color: var(--muted); }
+  .credit a { color: var(--muted); }
+  .credit a:hover, .credit a:focus-visible { color: var(--accent); }
   #status {
     position: fixed;
     left: 50%;
@@ -250,8 +292,8 @@
     <!-- tools/build_web.ps1 fills in the game's version, the engine's, and
          what is new, from Cargo.toml, the engine, and CHANGELOG.md. -->
     <h1 id="title">Fight <span class="version"></span></h1>
-    <p class="tagline">Two boxers seen from the side, on a realistic injury simulation: step in, jab, cross, punch to the body, block, duck, and lean back against a computer opponent, over three one-minute rounds. Every blow hurts skin, muscle and bone through real physics, and a hard one to the jaw can knock a fighter out.</p>
-    <p class="warning"><strong>Content warning:</strong> graphic simulated injury, including blood, torn tissue and broken bones.</p>
+    <p class="tagline">Box a computer opponent or a friend. Every punch hurts skin, muscle and bone through real physics.</p>
+    <p class="warning"><strong>Content warning:</strong> blood, torn tissue and broken bones.</p>
     <fieldset class="level">
       <legend>Your opponent</legend>
       <div class="choices">
@@ -278,7 +320,7 @@
     <!-- Phones as controllers (phones.js): the QR code they scan once the
          button is pressed, and who has joined as which fighter. -->
     <div class="phones" id="phones">
-      <p>Two people can play with their phones as controllers, looking at this screen. <button type="button" class="rumble" id="phones-button">Show the QR code</button></p>
+      <p>Two phones can be the controllers. <button type="button" class="secondary" id="phones-button">Show the QR code</button></p>
       <div id="phones-panel" hidden>
         <div class="phones-qr" id="phones-qr"></div>
         <p class="phones-link" id="phones-link"></p>
@@ -287,6 +329,10 @@
       </div>
       <p class="phones-problem" id="phones-problem" hidden></p>
     </div>
+    <div class="folds">
+    <details class="fold">
+    <summary><span>Controls</span></summary>
+    <div class="fold-body">
     <!-- The .pad cells show a connected controller's buttons, drawn for its
          kind; .with-pad text shows only then. -->
     <dl class="controls">
@@ -302,22 +348,41 @@
       <dt>Touch</dt><dt class="pad"></dt><dd>Your moves are buttons: steps, lean back, and duck at the bottom left, jab, cross, and block at the bottom right</dd>
       <dt>Phones</dt><dt class="pad"></dt><dd>Two phones can be the controllers: press Show the QR code above, and each player scans it. The first plays the left fighter, the second the right</dd>
     </dl>
-    <section class="about" aria-labelledby="about-title">
-      <h2 id="about-title">About</h2>
-      <p>A fight is three rounds of a minute. A fighter knocked down gets up on its own while the referee counts: up by ten, the fight goes on after the count of eight; still down at ten is a knockout, and three knockdowns end the fight. Otherwise the fighter who landed more clean punches wins: on the head or the body rather than the arms, and landing hard. Punching tires your arms: the bar under your name shows what they have left, tired arms punch too slow to count, and resting brings the strength back. Punching opens your guard until the punch is back. The opponent sees what you do a moment late, as a person would, and makes mistakes. R starts the next fight. Fights decided by their other injuries come next.</p>
-      <p>Made by <a href="https://azizjonkasimov.github.io/" target="_blank" rel="noopener">Azizjon Kasimov</a> with AI coding agents, on the engine of the <a href="../">Realistic Physics sandbox</a>.</p>
-      <ul class="links">
-        <li><a href="../">Back to the sandbox</a></li>
-        <li><a href="https://github.com/AzizjonKasimov/realistic-physics-fight" target="_blank" rel="noopener">Game source</a></li>
-        <li><a href="https://github.com/AzizjonKasimov/realistic-human-body-deformation-physics" target="_blank" rel="noopener">Engine source</a></li>
-      </ul>
-    </section>
-    <section class="about" aria-labelledby="news-title">
-      <h2 id="news-title">What's new in <span class="version"></span></h2>
-      <ul class="news"></ul>
-      <p class="footer">Engine <span class="engine-version"></span>.</p>
-    </section>
-    <p class="footer">The game runs entirely on your device. Phones you add as controllers connect straight to it, after PeerJS's free public server introduces them; what you press on them goes to this device only. Visits are counted anonymously with GoatCounter, without cookies. To count returning visitors, your browser keeps only the time of your first and last visit, for up to 13 months.</p>
+    </div>
+    </details>
+    <details class="fold">
+      <summary><span>Rules</span></summary>
+      <div class="fold-body">
+        <ul class="rules">
+          <li>Three rounds of one minute.</li>
+          <li>A fighter knocked down gets up on its own while the referee counts: up by ten, the fight goes on after the count of eight; still down at ten is a knockout, and three knockdowns end the fight.</li>
+          <li>Otherwise the fighter who landed more clean punches wins: on the head or the body rather than the arms, and landing hard.</li>
+          <li>Punching tires your arms: the bar under your name shows what they have left, tired arms punch too slow to count, and resting brings the strength back.</li>
+          <li>Punching opens your guard until the punch is back.</li>
+          <li>The opponent sees what you do a moment late, as a person would, and makes mistakes.</li>
+        </ul>
+      </div>
+    </details>
+    <details class="fold">
+      <summary><span>About</span></summary>
+      <div class="fold-body">
+        <ul class="links">
+          <li><a href="../">Back to the sandbox</a></li>
+          <li><a href="https://github.com/AzizjonKasimov/realistic-physics-fight" target="_blank" rel="noopener">Game source</a></li>
+          <li><a href="https://github.com/AzizjonKasimov/realistic-human-body-deformation-physics" target="_blank" rel="noopener">Engine source</a></li>
+        </ul>
+        <p class="fine">The game runs entirely on your device. Phones you add as controllers connect straight to it, after PeerJS's free public server introduces them; what you press on them goes to this device only. Visits are counted anonymously with GoatCounter, without cookies. To count returning visitors, your browser keeps only the time of your first and last visit, for up to 13 months.</p>
+      </div>
+    </details>
+    <details class="fold">
+      <summary><span>What's new in <span class="version"></span></span></summary>
+      <div class="fold-body">
+        <ul class="news"></ul>
+        <p class="fine">Engine <span class="engine-version"></span>.</p>
+      </div>
+    </details>
+    </div>
+    <p class="credit">Made by <a href="https://azizjonkasimov.github.io/" target="_blank" rel="noopener">Azizjon Kasimov</a> with AI coding agents, on the engine of the <a href="../">Realistic Physics sandbox</a></p>
   </div>
 </div>
 

@@ -19,10 +19,17 @@ the site's own visit counting, app manifest, and icons one folder up.
 .\tools\build_web.ps1 -Serve
 Builds it and serves it at http://localhost:8081/ (the parts one folder up are
 missing there; the engine's site build brings them).
+
+.EXAMPLE
+.\tools\build_web.ps1 -PageOnly
+Writes only the page and its own scripts into the last build's target\web, in
+seconds, keeping that build's wasm, gl.js, and audio.js: for work on the page
+alone, which a full build makes wait minutes.
 #>
 param(
     [switch]$Serve,
-    [int]$Port = 8081
+    [int]$Port = 8081,
+    [switch]$PageOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -121,27 +128,39 @@ try {
     $engineLabel = Get-Label $engine.version
     $changes = Get-NewestChanges $label
 
-    Write-Host "==> Build the game for the web (wasm32, Release)"
-    & $cargo build --release --target $wasmTarget --bin realistic_physics_fight
-    if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
+    if (-not $PageOnly) {
+        Write-Host "==> Build the game for the web (wasm32, Release)"
+        & $cargo build --release --target $wasmTarget --bin realistic_physics_fight
+        if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
+    }
 } finally {
     Pop-Location
 }
 
-$wasm = Join-Path $repoRoot "target/$wasmTarget/release/realistic_physics_fight.wasm"
-if (Test-Path -LiteralPath $siteDir) { Remove-Item -LiteralPath $siteDir -Recurse -Force }
-New-Item -ItemType Directory -Force -Path $siteDir | Out-Null
-Copy-Item -LiteralPath $wasm -Destination $siteDir
-# The page's loader has to match the miniquad the game was built with (with
-# two key codes corrected, Repair-MiniquadKeys), and the sound plugin is the
-# engine's patched quad-snd's.
-foreach ($script in @(@{ Package = "miniquad"; File = "js/gl.js" }, @{ Package = "quad-snd"; File = "js/audio.js" })) {
-    $crate = & $package $script.Package
-    $path = Join-Path (Split-Path -Parent $crate.manifest_path) $script.File
-    if (-not (Test-Path -LiteralPath $path)) { throw "$($script.Package) $($crate.version) does not ship $($script.File)." }
-    Copy-Item -LiteralPath $path -Destination $siteDir
-    if ($script.Package -eq "miniquad") {
-        Repair-MiniquadKeys (Join-Path $siteDir "gl.js") (Split-Path -Parent $crate.manifest_path) $crate.version
+if ($PageOnly) {
+    # The last build's wasm and crates' scripts stay; only the page and its
+    # own files below are written again.
+    foreach ($name in @("realistic_physics_fight.wasm", "gl.js", "audio.js")) {
+        if (-not (Test-Path -LiteralPath (Join-Path $siteDir $name))) {
+            throw "-PageOnly needs an earlier full build in $siteDir; $name is missing."
+        }
+    }
+} else {
+    $wasm = Join-Path $repoRoot "target/$wasmTarget/release/realistic_physics_fight.wasm"
+    if (Test-Path -LiteralPath $siteDir) { Remove-Item -LiteralPath $siteDir -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $siteDir | Out-Null
+    Copy-Item -LiteralPath $wasm -Destination $siteDir
+    # The page's loader has to match the miniquad the game was built with (with
+    # two key codes corrected, Repair-MiniquadKeys), and the sound plugin is the
+    # engine's patched quad-snd's.
+    foreach ($script in @(@{ Package = "miniquad"; File = "js/gl.js" }, @{ Package = "quad-snd"; File = "js/audio.js" })) {
+        $crate = & $package $script.Package
+        $path = Join-Path (Split-Path -Parent $crate.manifest_path) $script.File
+        if (-not (Test-Path -LiteralPath $path)) { throw "$($script.Package) $($crate.version) does not ship $($script.File)." }
+        Copy-Item -LiteralPath $path -Destination $siteDir
+        if ($script.Package -eq "miniquad") {
+            Repair-MiniquadKeys (Join-Path $siteDir "gl.js") (Split-Path -Parent $crate.manifest_path) $crate.version
+        }
     }
 }
 # The page's own script that drives a DualSense directly, for its rumble.
