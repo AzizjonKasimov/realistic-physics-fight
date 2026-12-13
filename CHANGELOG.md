@@ -3,7 +3,7 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
-## v0.11 (2026-12-12)
+## v0.11 (2026-12-13)
 
 - Play with phones: press Show the QR code on the start card, and two people scan it and box with their phones as controllers, looking at this screen.
 - Each phone player's name shows over their fighter, and an Android phone vibrates when its fighter is hit.
