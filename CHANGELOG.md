@@ -3,6 +3,10 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.11.3 (2026-12-14)
+
+- On an iPhone, the phone controller no longer zooms in when you tap fast or touch near its edges.
+
 ## v0.11.2 (2026-12-13)
 
 - Phones can join from any Wi-Fi or mobile data: a relay passes their presses along when they cannot reach the big screen directly, and a phone that still cannot join says why.

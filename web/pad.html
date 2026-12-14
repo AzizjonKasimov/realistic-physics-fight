@@ -33,6 +33,17 @@
     -webkit-tap-highlight-color: transparent;
     overflow: hidden;
   }
+  /* No zoom. Android keeps the page at its size from the viewport line
+     above, but iPhone Safari ignores user-scalable=no (since iOS 10),
+     and once anything zooms the page, a double tap zooms it too (WebKit
+     turns double-tap zoom off only while a page is at its start size).
+     So no pinch zoom anywhere; panning stays, for when the keyboard
+     covers the Join button. The controller (html.playing) takes no
+     gesture at all, at its edges too: the strips beside an iPhone's
+     notch and home bar are the page's padding, and touch-action reaches
+     everything inside. */
+  html { touch-action: pan-x pan-y; }
+  html.playing { touch-action: none; }
   main {
     height: 100%;
     display: flex;
@@ -219,6 +230,9 @@
 
     function show(id) {
       screens.forEach(function (screen) { screen.classList.toggle("shown", screen.id === id); });
+      // The controller takes no pinch, pan, or double tap anywhere (the
+      // style's html.playing).
+      document.documentElement.classList.toggle("playing", id === "pad");
     }
     function note(title, text, canRetry) {
       document.getElementById("note-title").textContent = title;
