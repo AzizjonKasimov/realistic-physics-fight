@@ -3,6 +3,12 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.12 (2026-12-14)
+
+- Moves: AI has a new AI, which practised in MuJoCo, a much faster physics engine, on a copy of the fighter: its fighters fall far less often, step in faster, and land more of their punches.
+- In Moves: AI the fighters stand on firm heels and grip the floor by all the weight on their feet, as real feet do, so they no longer sink into their feet or slide.
+- Known problems, for the next release: in Moves: AI the punches are slower and hit less hard than before, and now and then a bone shows through the skin.
+
 ## v0.11.3 (2026-12-14)
 
 - On an iPhone, the phone controller no longer zooms in when you tap fast or touch near its edges.

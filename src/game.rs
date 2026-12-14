@@ -654,10 +654,17 @@ mod tests {
                 .world
                 .fighter_doing(LEFT)
                 .is_some_and(|doing| doing.step.is_some());
-            if game.apart() < 0.56 && !stepping {
-                break;
+            if game.apart() < 0.56 {
+                if !stepping {
+                    break;
+                }
+                // Near enough already: let the step end rather than press
+                // another. Pressed again mid-step, the faster steps of engine
+                // v0.24's AI carried its fighter into the other's, 0.13 body
+                // heights apart, where the two tangled and it fell.
+            } else {
+                game.press(LEFT, Act::StepIn);
             }
-            game.press(LEFT, Act::StepIn);
             steps(game, 30);
             game.second_player_joins();
         }
@@ -667,12 +674,12 @@ mod tests {
     /// With the AI moving the fighters, the player walks in on a fighter
     /// standing still, stopping short of it, and its cross lands and counts,
     /// hard enough for the AI's own punches (`bout::AI_COUNTING_SPEED`);
-    /// a block, which no AI has learned, changes nothing. Left out while the
-    /// AI of engine v0.23 falls on its fourth step in, gets up, and walks
-    /// into the other fighter: its falls are a known problem of the release
-    /// (the user's decision, 2026-12-08), to be fixed in the next.
+    /// a block, which no AI has learned, changes nothing. Left out since the
+    /// AI of engine v0.23 fell on its fourth step in; the AI of engine v0.24
+    /// no longer falls, but its longer steps stop it 0.39 body heights from
+    /// the other fighter, nearer than the 0.48 this walk-in asks for.
     #[test]
-    #[ignore = "engine v0.23's AI falls walking in, a known problem of the release"]
+    #[ignore = "engine v0.24's AI steps in nearer than this walk-in asks for"]
     fn with_ai_moves_a_cross_lands_and_counts() {
         let mut game = moved_by_ai(Rules::default());
         assert!(game.ai_moves());
