@@ -1,7 +1,7 @@
 //! Screenshot mode, so the game can be filmed without anyone at the keys:
-//! `realistic_physics_fight --capture OUT.png [options]` opens the window,
-//! plays a script of the players' moves one simulation step a frame, saves
-//! the screen as a PNG, and exits. Native only.
+//! `realistic_physics_fight --capture OUT.png [options]` plays a script of
+//! the players' moves one simulation step a frame in a window off the screen
+//! (`rp::window`), saves the picture as a PNG, and exits. Native only.
 //!
 //! ```text
 //! --size WXH        window size (default 1280x720)

@@ -68,7 +68,7 @@ Every text file has Unix line endings (LF), in the repository and in every check
 
 ### Film the game
 
-`realistic_physics_fight --capture OUT.png` plays a script of the players' moves and saves the screen, for checking how the game looks without anyone at the keys:
+`realistic_physics_fight --capture OUT.png` plays a script of the players' moves and saves the picture, for checking how the game looks without anyone at the keys. On Windows it shows no window (the engine's `src/window.rs`), and a game that an AI agent's session opens to be played waits behind your other windows, the fight still and silent, until you pick it in the taskbar. For example:
 
 ```powershell
 .\target\release\realistic_physics_fight.exe --capture output\block.png --script "in1:wait=40:block1=on:hold=block1:wait=60:block1=off:release:cross1:wait=60" --every 6

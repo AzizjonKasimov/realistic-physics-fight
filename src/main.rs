@@ -64,6 +64,9 @@ fn main() {
             std::process::exit(2);
         }
     }
+    // A capture plays by itself and exits, so nobody needs to see its window.
+    #[cfg(not(target_arch = "wasm32"))]
+    rp::window::open_quietly(std::env::args().skip(1).any(|arg| arg == "--capture"));
     // What `#[macroquad::main(window_conf)]` would write.
     macroquad::Window::from_config(window_conf(), run());
 }
@@ -83,7 +86,14 @@ async fn run() {
     let mut shown: Option<Layout> = None;
     let mut pads_shown = None;
     loop {
-        let dt = get_frame_time().min(0.05) as f64;
+        // A game that a work session opened behind the other windows has no
+        // player yet: the fight stands still, unheard, until somebody picks
+        // its window.
+        let dt = if rp::window::waits_behind() {
+            0.0
+        } else {
+            get_frame_time().min(0.05) as f64
+        };
         let prompts = Prompts {
             left: controls.prompts,
             connected: controls.connected_kind(),

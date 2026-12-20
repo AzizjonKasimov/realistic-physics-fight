@@ -118,9 +118,10 @@ if ($Touch) { $arguments += "--touch" }
 if ($Sandbox) { $arguments += "--sandbox" }
 foreach ($setting in $Set) { $arguments += @("--set", $setting) }
 Write-Host "==> Play the script and save every $Every steps"
-# The capture's window must stay shown: a display that sleeps mid-film
-# shrinks the frames. Hold the display on while the game plays, for this
-# script's run only (SetThreadExecutionState changes no setting).
+# A display that slept mid-film shrank the frames while the capture's window
+# was on the screen (before 2026-12-20; not tried since it left it). Hold the
+# display on while the game plays, for this script's run only
+# (SetThreadExecutionState changes no setting).
 if (-not ("FilmPower.Native" -as [type])) {
     Add-Type -Namespace FilmPower -Name Native -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);'
 }
