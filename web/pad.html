@@ -146,6 +146,19 @@
   .jab { grid-area: jab; }
   .cross { grid-area: cross; }
   .block { grid-area: block; }
+  /* Moves: AI (showMoves below): its fighters have no lean back, duck, or
+     block yet, so those buttons go, and BACK and IN, then JAB and CROSS,
+     sit side by side, each as tall as its half. */
+  #pad.ai-moves .lean, #pad.ai-moves .duck, #pad.ai-moves .block { display: none; }
+  #pad.ai-moves .moves {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 1fr;
+    grid-template-areas: "left right";
+  }
+  #pad.ai-moves .punches {
+    grid-template-rows: 1fr;
+    grid-template-areas: "jab cross";
+  }
   /* On an upright phone the two halves stack: turning it sideways is
      better, which the hint says. */
   @media (orientation: portrait) {
@@ -392,10 +405,13 @@
         document.querySelector(".left").dataset.button = towardRight ? "back" : "in";
         document.querySelector(".right .label").textContent = towardRight ? "IN" : "BACK";
         document.querySelector(".left .label").textContent = towardRight ? "BACK" : "IN";
+        showMoves(message.moves);
         show("pad");
         beat = setInterval(sendHeld, BEAT_MS);
         sendHeld();
         keepAwake();
+      } else if (message.t === "moves") {
+        showMoves(message.moves);
       } else if (message.t === "full") {
         stop();
         note("Both fighters are taken", "Two players are already in. Watch the big screen!", false);
@@ -447,6 +463,25 @@
     function releaseAll() {
       keys.forEach(function (key) { key.pointers = new Set(); });
       update();
+    }
+
+    // The buttons the big screen's moves have, as its start card has them
+    // (phones.js): with Moves: AI ("ai"), whose fighters have no lean back,
+    // duck, or block yet, only IN, BACK, JAB, and CROSS show, and a finger
+    // still on a button that goes lets it go. Classic, or a screen that
+    // does not say, shows all seven.
+    const controller = document.getElementById("pad");
+    function showMoves(moves) {
+      const ai = moves === "ai";
+      controller.classList.toggle("ai-moves", ai);
+      if (ai) {
+        keys.forEach(function (key) {
+          if (["lean", "duck", "block"].indexOf(key.dataset.button) >= 0) {
+            key.pointers = new Set();
+          }
+        });
+        update();
+      }
     }
     keys.forEach(function (key) {
       key.pointers = new Set();

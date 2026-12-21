@@ -197,7 +197,8 @@ impl Game {
         }
     }
 
-    /// The distances its fighters fight at.
+    /// The distances its fighters fight at, for the bout trial.
+    #[cfg(test)]
     pub fn distances(&self) -> Distances {
         distances(&self.materials)
     }
@@ -707,12 +708,10 @@ mod tests {
     /// With the AI moving the fighters, the player walks in on a fighter
     /// standing still, stopping short of it, and its cross lands and counts,
     /// hard enough for the AI's own punches (`bout::AI_COUNTING_SPEED`);
-    /// a block, which no AI has learned, changes nothing. Left out since the
-    /// AI of engine v0.23 fell on its fourth step in; the AI of engine v0.24
-    /// no longer falls, but its longer steps stop it 0.39 body heights from
-    /// the other fighter, nearer than the 0.48 this walk-in asks for.
+    /// a block, which no AI has learned, changes nothing. (Left out for the
+    /// AIs of engines v0.23 and v0.24, of which one fell walking in and the
+    /// other stopped nearer than asked.)
     #[test]
-    #[ignore = "engine v0.24's AI steps in nearer than this walk-in asks for"]
     fn with_ai_moves_a_cross_lands_and_counts() {
         let mut game = moved_by_ai(Rules::default());
         assert!(game.ai_moves());
@@ -757,6 +756,73 @@ mod tests {
             4,
             "step in, step back, jab, and cross"
         );
+    }
+
+    /// With the AI moving the fighters, a phone's BLOCK, DUCK, and LEAN
+    /// BACK, whose buttons its page then leaves out, do nothing: held on a
+    /// phone on each side and read as the game reads phones, they reach
+    /// neither the fighters nor the engine, while a phone's jab still does.
+    /// In Classic the same phones hold all three.
+    #[test]
+    fn with_ai_moves_a_phones_holds_are_left_out() {
+        use crate::pads::{standard, tests::phone, Pads};
+        use macroquad::prelude::KeyCode;
+        // BLOCK, DUCK, and LEAN BACK held, then JAB pressed too, as
+        // phones.js sends them.
+        let holds = [standard::R1, standard::DOWN, standard::UP];
+        let holds_and_jab = [standard::R1, standard::DOWN, standard::UP, standard::LEFT];
+        let no_keys = crate::controls::Keys {
+            pressed: |_: KeyCode| false,
+            down: |_: KeyCode| false,
+        };
+        for ai_moves in [true, false] {
+            let mut game = if ai_moves {
+                moved_by_ai(Rules::default())
+            } else {
+                Game::new(1, Level::Normal)
+            };
+            let mut pads = Pads::default();
+            // As `main.rs` sets it each frame.
+            pads.phone_holds_left_out = game.ai_moves();
+            let mut frame = |buttons: &[u32]| {
+                let read = pads.read(&[phone(32, LEFT, buttons), phone(33, RIGHT, buttons)]);
+                let intents = crate::controls::intents_from(&[], &[], &no_keys, &read);
+                crate::apply(&mut game, &intents);
+                (intents.holds, game.step())
+            };
+            let is_hold = |made: &rp::Move| {
+                matches!(
+                    made,
+                    rp::Move::Block(_) | rp::Move::Duck(_) | rp::Move::LeanBack(_)
+                )
+            };
+            let (held, told) = frame(&holds);
+            let told_holds: Vec<_> = told.iter().filter(|(_, made)| is_hold(made)).collect();
+            if ai_moves {
+                assert_eq!(
+                    held, [[false; 3]; 2],
+                    "the phones' holds reached the fighters"
+                );
+                assert!(told_holds.is_empty(), "the engine was told {told_holds:?}");
+            } else {
+                assert_eq!(held, [[true; 3]; 2], "in Classic the phones held {held:?}");
+                assert_eq!(
+                    told_holds.len(),
+                    6,
+                    "in Classic the engine was told {told:?}"
+                );
+            }
+            let (_, told) = frame(&holds_and_jab);
+            let jabs = told
+                .iter()
+                .filter(|(_, made)| matches!(made, rp::Move::Jab))
+                .count();
+            assert_eq!(jabs, 2, "the phones' jabs: the engine was told {told:?}");
+            assert!(
+                !ai_moves || !told.iter().any(|(_, made)| is_hold(made)),
+                "the engine was told {told:?}"
+            );
+        }
     }
 
     /// With the AI moving the fighters, a player who walks in and throws

@@ -18,7 +18,9 @@
 //! A phone that joined from the page's QR code (`web/phones.js`) comes in
 //! as a controller too, with the fighter the page gave it: it plays that
 //! fighter whatever else is connected, and its presses never change whose
-//! buttons the screen shows.
+//! buttons the screen shows. While the engine's movement AI moves the
+//! fighters, a phone's block, duck, and lean back are left out, as its page
+//! leaves out their buttons (`Pads::phone_holds_left_out`).
 
 use crate::controls::{Act, Hold};
 use crate::game::{Feel, LEFT, RIGHT};
@@ -305,6 +307,16 @@ pub struct PadIntents {
 #[derive(Debug, Default)]
 pub struct Pads {
     seen: Vec<Seen>,
+    /// Whether a phone's held moves, a block, a duck, and a lean back, are
+    /// left out: set while the engine's movement AI moves the fighters
+    /// (`Game::ai_moves`), which have none of them yet. The phone's page
+    /// then shows only IN, BACK, JAB, and CROSS (`web/pad.html`), as the
+    /// screen leaves out its own buttons for them (`Layout::without_holds`),
+    /// and a page that has not heard of the mode yet holds nothing either.
+    /// The engine takes no notice of them anyway (measured on 2026-12-18: a
+    /// fight with them held came out the same to the last bit); let in,
+    /// they told the site's visit counts of a block that never happened.
+    pub phone_holds_left_out: bool,
 }
 
 impl Pads {
@@ -340,6 +352,7 @@ impl Pads {
             });
         }
         let mut intents = PadIntents::default();
+        let phone_holds_left_out = self.phone_holds_left_out;
         for seen in &mut self.seen {
             let Some(pad) = pads.iter().find(|pad| pad.slot == seen.slot) else {
                 continue;
@@ -365,10 +378,12 @@ impl Pads {
             let acts = &mut intents.acts[fighter];
             acts[Act::Jab.index()] |= pressed(standard::L2) || pressed(standard::LEFT);
             acts[Act::Cross.index()] |= pressed(standard::R2) || pressed(standard::TOP);
-            let holds = &mut intents.holds[fighter];
-            holds[Hold::Block.index()] |= down(standard::R1) || down(standard::L1);
-            holds[Hold::Duck.index()] |= ways.down;
-            holds[Hold::Lean.index()] |= ways.up;
+            if !(phone_holds_left_out && seen.kind == PadKind::Phone) {
+                let holds = &mut intents.holds[fighter];
+                holds[Hold::Block.index()] |= down(standard::R1) || down(standard::L1);
+                holds[Hold::Duck.index()] |= ways.down;
+                holds[Hold::Lean.index()] |= ways.up;
+            }
             intents.walks[fighter][0] |= toward;
             intents.walks[fighter][1] |= away;
             intents.pause |= pressed(standard::START);

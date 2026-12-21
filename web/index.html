@@ -308,7 +308,7 @@
         <label><input type="radio" name="moves" value="0" checked><span>Classic</span></label>
         <label><input type="radio" name="moves" value="1"><span>AI (new)</span></label>
       </div>
-      <p class="moves-note" id="moves-note" hidden>The fighters move as an AI learned from recorded people. New and rough: they only step, jab and cross, and they can fall when hit.</p>
+      <p class="moves-note" id="moves-note" hidden>An AI works the fighters' muscles: it keeps their balance, punches, and gets up by itself. For now it only steps, jabs and crosses.</p>
     </fieldset>
     <button id="start" type="button">Start the fight</button>
     <!-- Filled in once a game controller is connected: which fighter each
@@ -493,11 +493,19 @@
     } catch (error) {
       // Storage can be blocked; the card then starts at classic.
     }
+    // The note under the choice, and the phones' buttons: the AI's fighters
+    // have no block, duck, or lean back, so the phones show none (phones.js).
+    function movesChosen() {
+      movesNote.hidden = moves !== 1;
+      if (window.fightPhones) {
+        window.fightPhones.setMoves(moves === 1 ? "ai" : "classic");
+      }
+    }
     movesInputs.forEach(function (input) {
       input.checked = Number(input.value) === moves;
       input.addEventListener("change", function () {
         moves = Number(input.value);
-        movesNote.hidden = moves !== 1;
+        movesChosen();
         try {
           localStorage.setItem("fight-moves", String(moves));
         } catch (error) {
@@ -505,7 +513,7 @@
         }
       });
     });
-    movesNote.hidden = moves !== 1;
+    movesChosen();
 
     // Game controllers, through the browser's Gamepad API. A browser shows a
     // controller only after one of its buttons is pressed, and only on a

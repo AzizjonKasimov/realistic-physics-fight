@@ -108,6 +108,8 @@ async fn run() {
         if game.ai_moves() {
             layout = layout.without_holds();
         }
+        // A phone's own block, duck, and lean back too (`pads.rs`).
+        controls.pads.phone_holds_left_out = game.ai_moves();
         if shown.as_ref() != Some(&layout) {
             page::show_buttons(&layout.buttons);
             shown = Some(layout.clone());

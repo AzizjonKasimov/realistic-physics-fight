@@ -3,6 +3,14 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.13 (2026-12-21)
+
+- Moves: AI has a new AI, and its punches hurt: it drives its shoulder and hips into them, and a hard punch to the head can rock a fighter, whose legs give for a moment, knock it down, or knock it out.
+- In Moves: AI a fighter who goes down gets up by itself, with its own muscles and balance: nothing about it is recorded.
+- In Moves: AI your fighter steps back when you press the button, takes longer steps in, and no longer gets stuck chest to chest with the other one. The ring is wider there, and the computer opponent comes close enough to hit before it punches.
+- In Moves: AI, a phone used as a controller shows only the moves that work there: in, back, jab and cross, as larger buttons.
+- Known problems, for the next release: in Moves: AI the arms tire fast, so the punches are soft by the third round, and now and then a bone shows through the skin.
+
 ## v0.12 (2026-12-14)
 
 - Moves: AI has a new AI, which practised in MuJoCo, a much faster physics engine, on a copy of the fighter: its fighters fall far less often, step in faster, and land more of their punches.

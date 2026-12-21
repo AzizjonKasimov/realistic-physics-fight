@@ -12,6 +12,12 @@
 // (src/pads.rs, PadKind::Phone), through the page's controller records
 // (index.html, gamePads), and asks for each player's name for its tag
 // (src/page.rs, pad_name).
+//
+// Each phone hears the start card's Moves choice as it joins and whenever it
+// changes (setMoves): with Moves: AI, whose fighters have no block, duck, or
+// lean back yet, it shows only IN, BACK, JAB, and CROSS (pad.html), and the
+// game takes no notice of a phone's block, duck, or lean back (src/pads.rs,
+// phone_holds_left_out).
 (function () {
   "use strict";
 
@@ -58,6 +64,9 @@
   let state = "off";
   let problem = "";
   let joinUrl = "";
+  // The moves the fighters make, as the start card has them: "classic", or
+  // "ai" for the engine's movement AI (index.html tells it, setMoves).
+  let moves = "classic";
 
   function snapshot() {
     return {
@@ -214,7 +223,7 @@
           held: 0,
           heard: performance.now()
         };
-        send(conn, { t: "hello", side: SIDES[side], name: players[side].name });
+        send(conn, { t: "hello", side: SIDES[side], name: players[side].name, moves: moves });
         event("phone-joined");
         tell();
       } else if (message.t === "s" && side >= 0 && players[side] && players[side].conn === conn) {
@@ -279,6 +288,22 @@
     return player ? player.name : "";
   }
 
+  // The start card's Moves choice, "classic" or "ai", told to every phone
+  // that has joined when it changes: a phone shows only the buttons these
+  // moves have (pad.html).
+  function setMoves(chosen) {
+    const now = chosen === "ai" ? "ai" : "classic";
+    if (now === moves) {
+      return;
+    }
+    moves = now;
+    players.forEach(function (player) {
+      if (player) {
+        send(player.conn, { t: "moves", moves: moves });
+      }
+    });
+  }
+
   // The QR code for the link, as an SVG that grows to the box it is put in.
   function qrSvg(text) {
     if (typeof qrcode !== "function" || !text) {
@@ -301,6 +326,7 @@
     records: records,
     rumble: rumble,
     nameOf: nameOf,
+    setMoves: setMoves,
     qrSvg: qrSvg,
     watch: function (watch) {
       watchers.push(watch);
