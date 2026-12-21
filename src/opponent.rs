@@ -167,6 +167,13 @@ struct Traits {
 pub const REACH: f64 = 0.70;
 /// Nearer than this it has little room, and makes room more often.
 pub const CLOSE: f64 = 0.56;
+/// Nearer than this the two stand chest to chest, and it backs out at once,
+/// within `CROWDED_SECONDS` on average: hand-written fighters never step so
+/// near (the engine's `mover::NEAREST_STAND`, 0.50), but nothing holds those
+/// the engine's movement AI moves to any distance, and with the rule for
+/// `CLOSE` alone they stood pressed together 42% of the time (2026-12-21).
+pub const CROWDED: f64 = 0.42;
+const CROWDED_SECONDS: f64 = 0.25;
 
 /// How many steps of what it saw it remembers: more than its slowest
 /// reaction.
@@ -728,7 +735,12 @@ impl Opponent {
             let they_come = seen.them.step.is_some_and(|step| step.forward);
             return (!they_come && self.chance(dt / 0.25)).then_some(Act::StepIn);
         }
-        if seen.apart < CLOSE && me.room_behind && self.chance(dt / 2.5) {
+        let make_room = if seen.apart < CROWDED {
+            CROWDED_SECONDS
+        } else {
+            2.5
+        };
+        if seen.apart < CLOSE && me.room_behind && self.chance(dt / make_room) {
             return Some(Act::StepOut);
         }
         if self.guard_in <= 0.0 {

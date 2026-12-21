@@ -377,6 +377,7 @@ mod tests {
             on: 1 - by,
             struck,
             speed: 8.0,
+            weight: 3.0,
         }
     }
 

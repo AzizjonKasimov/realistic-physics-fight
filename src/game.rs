@@ -42,6 +42,13 @@ pub const RING_HALF: f64 = 0.66;
 /// How far a step carries a fighter, in body heights, as the engine steps
 /// it (its `mover.rs`).
 const STEP: f64 = 0.13;
+/// The same for the fighters the engine's movement AI moves, whose steps are
+/// longer (its `one_ai::STEP_PLACE`): with a hand-written fighter's ring and
+/// step, a second step back from where they start would have been refused
+/// (2026-12-21, the user: "the AI would not want to step back"). A fighter
+/// that far out still stands clear of the world's sides, 1.13 from its middle.
+const AI_RING_HALF: f64 = 0.80;
+const AI_STEP: f64 = 0.17;
 
 /// Something a fighter's player feels through a controller that rumbles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -350,7 +357,18 @@ impl Game {
             return false;
         };
         let out = (stands - SCENARIO_WIDTH * 0.5).abs() / rp::world_frame().height;
-        out + STEP <= RING_HALF
+        let (half, step) = self.ring();
+        out + step <= half
+    }
+
+    /// How far from the ring's middle a fighter may stand, and how far a step
+    /// carries it, in body heights, for whoever moves the fighters.
+    fn ring(&self) -> (f64, f64) {
+        if self.materials.fighters_by_ai {
+            (AI_RING_HALF, AI_STEP)
+        } else {
+            (RING_HALF, STEP)
+        }
     }
 
     /// Runs the simulation steps a frame `frame_dt` seconds long brings,
@@ -421,8 +439,8 @@ impl Game {
     /// fighter down, which got up under it.
     fn walk_to_neutral_corner(&mut self, fighter: usize) {
         let side = if fighter == LEFT { -1.0 } else { 1.0 };
-        let edge =
-            SCENARIO_WIDTH * 0.5 + side * (RING_HALF - 0.5 * STEP) * rp::world_frame().height;
+        let (half, step) = self.ring();
+        let edge = SCENARIO_WIDTH * 0.5 + side * (half - 0.5 * step) * rp::world_frame().height;
         self.walk_to(fighter, edge);
     }
 
@@ -445,9 +463,10 @@ impl Game {
         let middle = SCENARIO_WIDTH * 0.5;
         // How far nearer the ring's middle than that place it stands.
         let ahead = ((place - middle).abs() - (stands - middle).abs()) / height;
-        if ahead > 0.5 * STEP {
+        let (_, step) = self.ring();
+        if ahead > 0.5 * step {
             self.acts[fighter][Act::StepOut.index()] = true;
-        } else if ahead < -0.5 * STEP {
+        } else if ahead < -0.5 * step {
             self.acts[fighter][Act::StepIn.index()] = true;
         }
     }

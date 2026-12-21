@@ -16,7 +16,8 @@
 //! with its own muscles not pushing it there (`rp::inspect::bent_joints`:
 //! a stop that cannot bear a fallen body's weight lets a joint fold so); the
 //! summary also counts the joints each bout left slipped out of place or
-//! torn; and `RP_SET=name=value,...`
+//! torn, and how much of the time the two stood pressed together
+//! (`PRESSED`); and `RP_SET=name=value,...`
 //! changes the engine's settings for every bout, as `--set` does
 //! (`muscle_fatigue=0` to leave the fighters untiring), from the start or,
 //! with `RP_SET_AT=S`, from S seconds into the bout, so a change and the way
@@ -204,6 +205,10 @@ pub struct Tally {
     /// Seconds the opponent spent blocking, and in reach of the player.
     pub guarding: f64,
     pub in_reach: f64,
+    /// Seconds both fighters stood pressed together, on their feet nearer
+    /// than `PRESSED`, in all and at the longest without a break.
+    pub pressed: f64,
+    pub pressed_longest: f64,
     /// Steps the opponent took back, and in.
     pub opponent_steps: [u32; 2],
     /// With `RP_BARE`, the steps on which bone of each fighter showed
@@ -219,6 +224,11 @@ pub struct Tally {
     /// A fighter went down, knocked down or slipping.
     pub fell: bool,
 }
+
+/// How far apart, in body heights between where they stand, two fighters are
+/// pressed together: their chests all but touch (about 53 cm, where a punch has
+/// no room to get up speed).
+pub const PRESSED: f64 = 0.30;
 
 /// Landing speeds, in metres a second, under which the trial counts a
 /// clean punch slow.
@@ -270,6 +280,7 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
     let mut tally = Tally::default();
     let mut punching = [false; 2];
     let mut stepping = false;
+    let mut pressed_now = 0.0;
     let mut came_back: Option<f64> = None;
     let mut clock = 0.0;
     let length = rules.rounds as f64 * (rules.round_seconds + rules.break_seconds) + 1.0;
@@ -300,6 +311,9 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
     let record = std::env::var("RP_GESTURE").is_ok();
     let mut gesture: Vec<String> = Vec::new();
     let mut waited = 0;
+    // `RP_TRACE_BOUT`'s landings: when each fighter's last punch key came, how
+    // far apart they then stood, and whether it was a cross.
+    let mut keyed = [(0.0, 0.0, false); 2];
     let mut cost = Cost::from_env();
     if cost.is_some() {
         game.world.time_phases(Some(clock_ms));
@@ -318,8 +332,14 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
             rp::inspect::follow_bone(&mut game.world, bone)
         });
         let started = cost.as_ref().map(|_| clock_ms());
+        let apart = game.apart();
         let moves = game.step();
         clock += dt;
+        for &(fighter, made) in &moves {
+            if matches!(made, rp::Move::Jab | rp::Move::Cross) {
+                keyed[fighter] = (clock, apart, made == rp::Move::Cross);
+            }
+        }
         if let (Some(cost), Some(started)) = (cost.as_mut(), started) {
             cost.stepped(&mut game, level, player, seed, clock, clock_ms() - started);
         }
@@ -367,6 +387,16 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
         }
         if game.apart() <= REACH {
             tally.in_reach += dt;
+        }
+        let on_their_feet = [LEFT, RIGHT]
+            .into_iter()
+            .all(|fighter| !game.world.fighter_fallen(fighter));
+        if on_their_feet && game.apart() < PRESSED {
+            tally.pressed += dt;
+            pressed_now += dt;
+            tally.pressed_longest = tally.pressed_longest.max(pressed_now);
+        } else {
+            pressed_now = 0.0;
         }
         if watch_bones {
             let bones = game.world.bones();
@@ -426,7 +456,7 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
         }
         // `RP_TRACE_BOUT=1`: twice a second, how far apart the fighters
         // stand, where each stands across the ring, how tired each is, and
-        // what the opponent is doing.
+        // what the opponent is doing; and each punch that landed (below).
         if std::env::var("RP_TRACE_BOUT").is_ok()
             && ((clock / dt).round() as u64).is_multiple_of(30)
         {
@@ -457,6 +487,25 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
             .into_iter()
             .any(|fighter| game.world.fighter_fallen(fighter));
         for punch in game.world.landed_punches() {
+            // Each landing's speed beside what may have slowed it: how long
+            // after its key it came, from how far apart, and how much
+            // strength its fighter's arms had left.
+            if std::env::var("RP_TRACE_BOUT").is_ok() {
+                let (at, from, cross) = keyed[punch.by];
+                let arms = game.world.fighter_stamina(punch.by).map_or([1.0; 2], |left| left.arms);
+                println!(
+                    "landing {clock:.2} {} {} on {:?} {:.2} m/s {:.2} kg key {:.3} s ago from {from:.3} now {:.3} arms {:.2} {:.2}",
+                    if punch.by == LEFT { "P" } else { "O" },
+                    if cross { "cross" } else { "jab" },
+                    punch.struck,
+                    punch.speed,
+                    punch.weight,
+                    clock - at,
+                    game.apart(),
+                    arms[0],
+                    arms[1],
+                );
+            }
             if bout::clean(punch.struck) {
                 tally.clean[punch.by] += 1;
                 tally.counted[punch.by] += u32::from(bout::counts_at(punch, game.bout.counting));
@@ -1017,6 +1066,9 @@ masher: {masher:?}"
             bones: [u32; 2],
             folded: [u32; 2],
             joints_out: [u32; 2],
+            /// Seconds pressed together, in all its bouts and the longest on
+            /// end.
+            pressed: [f64; 2],
             bouts: u32,
         }
         let mut summary: Vec<Row> = Vec::new();
@@ -1036,6 +1088,7 @@ masher: {masher:?}"
                         bones: [0; 2],
                         folded: [0; 2],
                         joints_out: [0; 2],
+                        pressed: [0.0; 2],
                         bouts: 0,
                     });
                     summary.last_mut().unwrap()
@@ -1056,6 +1109,8 @@ masher: {masher:?}"
                 row.folded[fighter] += tally.joints_folded[fighter];
                 row.joints_out[fighter] += tally.joints_out[fighter];
             }
+            row.pressed[0] += tally.pressed;
+            row.pressed[1] = row.pressed[1].max(tally.pressed_longest);
             row.bouts += 1;
         }
         for (level, player, seed, tally) in results {
@@ -1063,7 +1118,7 @@ masher: {masher:?}"
                 tally.clean_speed[fighter] / f64::from(tally.clean[fighter].max(1))
             };
             println!(
-                "{:<7} {:<8} {:>4}  {:>6}/{:<6} {:>6}/{:<6} {:>6}/{:<6} {:>6}/{:<6} {:>6.1}/{:<6.1} {:>17} {:>17} {:>6} {:>8} {:>6.0}% {:>5.0}s {:>4}/{:<4}  {:?}{}  tired P {:.2} (most {:.2}) O {:.2} (most {:.2})",
+                "{:<7} {:<8} {:>4}  {:>6}/{:<6} {:>6}/{:<6} {:>6}/{:<6} {:>6}/{:<6} {:>6.1}/{:<6.1} {:>17} {:>17} {:>6} {:>8} {:>6.0}% {:>5.0}s {:>4}/{:<4}  {:?}{}  tired P {:.2} (most {:.2}) O {:.2} (most {:.2}), pressed together {:.0} s ({:.0} on end)",
                 level.name(),
                 format!("{player:?}").to_lowercase(),
                 seed,
@@ -1091,10 +1146,12 @@ masher: {masher:?}"
                 tally.most_tired[0],
                 tally.tiredness[1],
                 tally.most_tired[1],
+                tally.pressed,
+                tally.pressed_longest,
             );
         }
         println!();
-        println!("level   player   player won/lost/drew  counted P/O (mean)  tired P/O at the end  bone through skin P/O (steps, all bouts)  joints folded down P/O (steps)  joints out or torn P/O");
+        println!("level   player   player won/lost/drew  counted P/O (mean)  tired P/O at the end  bone through skin P/O (steps, all bouts)  joints folded down P/O (steps)  joints out or torn P/O  pressed together (s, all bouts/longest on end)");
         for Row {
             level,
             player,
@@ -1104,12 +1161,13 @@ masher: {masher:?}"
             bones,
             folded,
             joints_out,
+            pressed,
             bouts,
         } in summary
         {
             let bouts = f64::from(bouts.max(1));
             println!(
-                "{:<7} {:<8} {:>10}/{}/{}        {:>6.1}/{:<6.1}        {:.2}/{:.2}             {}/{}                                    {}/{}                           {}/{}",
+                "{:<7} {:<8} {:>10}/{}/{}        {:>6.1}/{:<6.1}        {:.2}/{:.2}             {}/{}                                    {}/{}                           {}/{}                     {:.0}/{:.0}",
                 level.name(),
                 format!("{player:?}").to_lowercase(),
                 outcomes[0],
@@ -1125,6 +1183,8 @@ masher: {masher:?}"
                 folded[1],
                 joints_out[0],
                 joints_out[1],
+                pressed[0],
+                pressed[1],
             );
         }
     }
