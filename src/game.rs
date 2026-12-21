@@ -21,7 +21,7 @@ use rp::scenarios::SCENARIO_WIDTH;
 use crate::bout::{self, Bell, Bout, Outcome, Rules};
 use crate::camera::Camera;
 use crate::controls::{Act, Hold};
-use crate::opponent::{Itself, Level, Opponent, Sight};
+use crate::opponent::{self, Distances, Itself, Level, Opponent, Sight};
 use crate::pacing::Pacing;
 use crate::page::{self, Moment};
 
@@ -49,6 +49,15 @@ const STEP: f64 = 0.13;
 /// that far out still stands clear of the world's sides, 1.13 from its middle.
 const AI_RING_HALF: f64 = 0.80;
 const AI_STEP: f64 = 0.17;
+
+/// The distances the fighters fight at, by who moves them.
+fn distances(materials: &rp::Materials) -> Distances {
+    if materials.fighters_by_ai {
+        opponent::BY_AI
+    } else {
+        opponent::BY_HAND
+    }
+}
 
 /// Something a fighter's player feels through a controller that rumbles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,7 +187,7 @@ impl Game {
             told: [[false; 3]; 2],
             walking: [None; 2],
             feels: Vec::new(),
-            opponent: Opponent::new(level, seed),
+            opponent: Opponent::new(level, seed).at(distances(&materials)),
             second_player: None,
             names: [None, None],
             seed,
@@ -186,6 +195,11 @@ impl Game {
             corners,
             materials,
         }
+    }
+
+    /// The distances its fighters fight at.
+    pub fn distances(&self) -> Distances {
+        distances(&self.materials)
     }
 
     /// How the fight ended and how many seconds ago, once it has.

@@ -54,7 +54,7 @@ use realistic_physics as rp;
 use crate::bout::{self, Outcome, Rules};
 use crate::controls::{Act, Hold};
 use crate::game::{Game, LEFT, RIGHT};
-use crate::opponent::{Level, CLOSE, REACH};
+use crate::opponent::{Distances, Level, BY_HAND};
 
 /// A scripted player for the left fighter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +122,7 @@ impl Script {
     /// What it presses and holds on a step `dt` long, the fighters `apart`.
     fn play(&mut self, game: &mut Game, dt: f64) {
         let apart = game.apart();
+        let Distances { reach, close } = game.distances();
         let doing = game.world.fighter_doing(LEFT).unwrap_or_default();
         self.wait -= dt;
         self.guard -= dt;
@@ -130,7 +131,7 @@ impl Script {
             || (matches!(self.player, Player::Boxer | Player::Paced) && self.guard > 0.0);
         game.hold(LEFT, Hold::Block, guarding);
         if matches!(self.player, Player::Spammer | Player::Presser) {
-            if self.player == Player::Presser && apart > REACH {
+            if self.player == Player::Presser && apart > reach {
                 if !busy {
                     game.press(LEFT, Act::StepIn);
                 }
@@ -149,7 +150,7 @@ impl Script {
         if self.player == Player::Idle || busy || self.wait > 0.0 {
             return;
         }
-        if apart > REACH {
+        if apart > reach {
             game.press(LEFT, Act::StepIn);
             self.wait = 0.2;
             return;
@@ -162,7 +163,7 @@ impl Script {
             }
             Player::Boxer | Player::Paced => {
                 let draw = self.unit();
-                if apart < CLOSE && draw < 0.15 {
+                if apart < close && draw < 0.15 {
                     game.press(LEFT, Act::StepOut);
                 } else if draw < 0.55 {
                     game.press(LEFT, Act::Jab);
@@ -314,6 +315,7 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
     // `RP_TRACE_BOUT`'s landings: when each fighter's last punch key came, how
     // far apart they then stood, and whether it was a cross.
     let mut keyed = [(0.0, 0.0, false); 2];
+    let mut measured = [0; 2];
     let mut cost = Cost::from_env();
     if cost.is_some() {
         game.world.time_phases(Some(clock_ms));
@@ -385,7 +387,7 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
             tally.tiredness[fighter] = game.tiredness(fighter);
             tally.most_tired[fighter] = tally.most_tired[fighter].max(tally.tiredness[fighter]);
         }
-        if game.apart() <= REACH {
+        if game.apart() <= game.distances().reach {
             tally.in_reach += dt;
         }
         let on_their_feet = [LEFT, RIGHT]
@@ -486,13 +488,29 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
         tally.fell |= [LEFT, RIGHT]
             .into_iter()
             .any(|fighter| game.world.fighter_fallen(fighter));
+        // And how hard each punch on a head turned it, once its blow has
+        // passed, and how often its fighter has been rocked.
+        for fighter in [LEFT, RIGHT] {
+            let (count, turn) = game.world.head_blows(fighter);
+            if count != measured[fighter] && std::env::var("RP_TRACE_BOUT").is_ok() {
+                println!(
+                    "turned {clock:.2} {} {turn:.1} rad/s, rocked {} times",
+                    if fighter == LEFT { "P" } else { "O" },
+                    game.world.rocked(fighter).0,
+                );
+            }
+            measured[fighter] = count;
+        }
         for punch in game.world.landed_punches() {
             // Each landing's speed beside what may have slowed it: how long
             // after its key it came, from how far apart, and how much
             // strength its fighter's arms had left.
             if std::env::var("RP_TRACE_BOUT").is_ok() {
                 let (at, from, cross) = keyed[punch.by];
-                let arms = game.world.fighter_stamina(punch.by).map_or([1.0; 2], |left| left.arms);
+                let arms = game
+                    .world
+                    .fighter_stamina(punch.by)
+                    .map_or([1.0; 2], |left| left.arms);
                 println!(
                     "landing {clock:.2} {} {} on {:?} {:.2} m/s {:.2} kg key {:.3} s ago from {from:.3} now {:.3} arms {:.2} {:.2}",
                     if punch.by == LEFT { "P" } else { "O" },
@@ -958,12 +976,12 @@ masher: {masher:?}"
             }
         }
         assert!(
-            nearest_in_round < REACH,
+            nearest_in_round < BY_HAND.reach,
             "the fighters never came into reach"
         );
         let apart = apart_at_bell.expect("the second round never began");
         assert!(
-            apart > REACH,
+            apart > BY_HAND.reach,
             "the second round began with the fighters {apart:.2} body heights apart"
         );
         assert!(!punched_in_rest, "a punch was thrown in the rest");

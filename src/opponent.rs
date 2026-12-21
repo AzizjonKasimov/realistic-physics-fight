@@ -162,16 +162,34 @@ struct Traits {
     press: f64,
 }
 
-/// Farther apart than this, in body heights between the fighters' hips,
-/// punches fall short: one step in from where the fighters start (0.78).
-pub const REACH: f64 = 0.70;
-/// Nearer than this it has little room, and makes room more often.
-pub const CLOSE: f64 = 0.56;
+/// The distances the fighters fight at, in body heights between their hips.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Distances {
+    /// Farther apart than this, punches fall short.
+    pub reach: f64,
+    /// Nearer than this it has little room, and makes room more often.
+    pub close: f64,
+}
+
+/// The hand-written fighters': punches reach one step in from where the
+/// fighters start (0.78).
+pub const BY_HAND: Distances = Distances {
+    reach: 0.70,
+    close: 0.56,
+};
+/// Those of the fighters the engine's movement AI moves, whose punches reach
+/// less far: from 0.60 on hardly one in five landed, and by the hand-written
+/// fighters' distances most of its punches fell short of a fighter who stood
+/// still (2026-12-21).
+pub const BY_AI: Distances = Distances {
+    reach: 0.60,
+    close: 0.48,
+};
 /// Nearer than this the two stand chest to chest, and it backs out at once,
 /// within `CROWDED_SECONDS` on average: hand-written fighters never step so
 /// near (the engine's `mover::NEAREST_STAND`, 0.50), but nothing holds those
 /// the engine's movement AI moves to any distance, and with the rule for
-/// `CLOSE` alone they stood pressed together 42% of the time (2026-12-21).
+/// `Distances::close` alone they stood pressed together 42% of the time (2026-12-21).
 pub const CROWDED: f64 = 0.42;
 const CROWDED_SECONDS: f64 = 0.25;
 
@@ -319,6 +337,7 @@ struct Decided {
 pub struct Opponent {
     level: Level,
     traits: Traits,
+    distances: Distances,
     /// The state of its random draws (xorshift64*, Vigna 2016), never zero.
     state: u64,
     /// What it saw on each of the last steps, the newest last, and how many
@@ -362,6 +381,7 @@ impl Opponent {
         let mut opponent = Opponent {
             level,
             traits: level.traits(),
+            distances: BY_HAND,
             state: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
             seen: VecDeque::with_capacity(MEMORY),
             steps: 0,
@@ -387,6 +407,11 @@ impl Opponent {
 
     pub fn level(&self) -> Level {
         self.level
+    }
+
+    /// It, fighting at `distances`.
+    pub fn at(self, distances: Distances) -> Opponent {
+        Opponent { distances, ..self }
     }
 
     /// A fresh round: it comes out of its corner with nothing on its mind,
@@ -468,7 +493,7 @@ impl Opponent {
                         .is_none_or(|was| was.forward != forward || step.progress < was.progress)
             })
         };
-        let in_reach = now.apart <= REACH;
+        let in_reach = now.apart <= self.distances.reach;
         let to_body = now.them.punch.is_some_and(|punch| punch.to_body);
         if their_punch {
             self.pressure += 1.0;
@@ -519,7 +544,7 @@ impl Opponent {
         }
         if step_began(false) && self.notices() {
             // It follows a fighter who steps back out of its reach.
-            if now.apart + 0.13 > REACH && self.chance(0.8) {
+            if now.apart + 0.13 > self.distances.reach && self.chance(0.8) {
                 let wait = self.between((0.05, 0.25));
                 self.decide(wait, Planned::Act(Act::StepIn));
             }
@@ -717,7 +742,7 @@ impl Opponent {
         if me.doing.step.is_some() || me.doing.punch.is_some() {
             return None;
         }
-        if seen.apart > REACH {
+        if seen.apart > self.distances.reach {
             // Out of a flurry's reach, it waits for the flurry to end, or,
             // once the fighter throwing it has tired, steps in now and then
             // to pick its punches, at its level's `press`.
@@ -740,7 +765,7 @@ impl Opponent {
         } else {
             2.5
         };
-        if seen.apart < CLOSE && me.room_behind && self.chance(dt / make_room) {
+        if seen.apart < self.distances.close && me.room_behind && self.chance(dt / make_room) {
             return Some(Act::StepOut);
         }
         if self.guard_in <= 0.0 {
