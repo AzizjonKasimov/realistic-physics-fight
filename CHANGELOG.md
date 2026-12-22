@@ -9,6 +9,7 @@ entry's lines as written.
 - A new choice of opponent, the dummy: it only stands there and never fights back, so you can punch it as much as you want.
 - In Moves: AI the arms last until the last round: they tire half as fast, and the break between rounds gives most of their strength back, so punches in the third round still hurt.
 - In Moves: AI a fighter who goes down no longer gets stuck bent over or on its knees.
+- Fixed in Moves: AI: for a moment the skull could show when a fist pushed slowly against a face, and a foot's bone when a fighter stepped back against the edge of the picture.
 
 ## v0.13 (2026-12-21)
 
