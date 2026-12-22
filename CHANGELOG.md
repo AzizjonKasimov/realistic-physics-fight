@@ -3,6 +3,11 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.15 (2026-12-22)
+
+- The boxers wear clothes now: shorts, hand wraps and boots, blue for the left one and red for the right one, so you can tell them apart at a glance. How they fight did not change.
+- Each player's name, score and punch buttons have the colour of their boxer, also on a phone used as a controller.
+
 ## v0.14 (2026-12-22)
 
 - When a fight is over, you can keep fighting: the result card has a new button for it. Both fighters get full arms that never tire, the computer opponent fights back, and there is no clock and no count, until you start the next fight.

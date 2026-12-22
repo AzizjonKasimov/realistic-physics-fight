@@ -28,9 +28,14 @@ use crate::glyphs::{self, Face, Glyph, Way};
 use crate::opponent::Level;
 use crate::pads::PadKind;
 
-/// The computer opponent's colour, on its tag and its count: a light red,
-/// against the player's orange.
-const OPPONENT: Color = Color::new(0.94, 0.45, 0.39, 0.96);
+/// Each fighter's colour on the screen, on its tag and its bar, its count,
+/// and the buttons of its punches: a light shade of its clothes' (the
+/// engine's `draw/clothes.rs`), blue for the left one, which the player
+/// plays, and red for the right one.
+const FIGHTERS: [Color; 2] = [
+    Color::new(0.45, 0.68, 0.98, 0.96),
+    Color::new(0.94, 0.45, 0.39, 0.96),
+];
 
 /// Room kept round the edges of the window and between the rows and the
 /// fighters, in screen pixels.
@@ -843,7 +848,7 @@ fn draw_round(game: &Game, layout: &Layout, palette: &Palette) {
         chip.x + pad,
         baseline(COUNT_TEXT),
         COUNT_TEXT,
-        palette.tool_accent,
+        FIGHTERS[LEFT],
     );
     draw_text(
         &middle,
@@ -857,7 +862,7 @@ fn draw_round(game: &Game, layout: &Layout, palette: &Palette) {
         chip.x + chip.w - pad - measure(&theirs, COUNT_TEXT),
         baseline(COUNT_TEXT),
         COUNT_TEXT,
-        OPPONENT,
+        FIGHTERS[RIGHT],
     );
 }
 
@@ -881,16 +886,16 @@ struct Tag {
 const STAMINA_HEIGHT: f32 = 5.0;
 const STAMINA_GAP: f32 = 3.0;
 
-/// Who plays `fighter`, as its tag names it, and the tag's colour: a
-/// phone's player by the name typed on the phone.
-fn tag_name(game: &Game, fighter: usize, palette: &Palette) -> (String, Color) {
-    let (text, accent) = match fighter {
-        LEFT => ("YOU", palette.tool_accent),
-        _ if game.second_player_plays() => ("PLAYER 2", palette.hud_text),
-        _ if game.level() == Level::Dummy => ("DUMMY", OPPONENT),
-        _ => ("OPPONENT", OPPONENT),
+/// Who plays `fighter`, as its tag names it: a phone's player by the name
+/// typed on the phone.
+fn tag_name(game: &Game, fighter: usize) -> &str {
+    let text = match fighter {
+        LEFT => "YOU",
+        _ if game.second_player_plays() => "PLAYER 2",
+        _ if game.level() == Level::Dummy => "DUMMY",
+        _ => "OPPONENT",
     };
-    (game.phone_name(fighter).unwrap_or(text).to_string(), accent)
+    game.phone_name(fighter).unwrap_or(text)
 }
 
 /// A tag over each fighter's head: who plays it, and under it a bar of how
@@ -905,9 +910,7 @@ fn tag_name(game: &Game, fighter: usize, palette: &Palette) -> (String, Color) {
 fn draw_tags(game: &Game, view: rp::View, palette: &Palette) {
     let size = 16.0;
     let w = [LEFT, RIGHT]
-        .map(|fighter| {
-            measure_text(&tag_name(game, fighter, palette).0, None, size as u16, 1.0).width
-        })
+        .map(|fighter| measure_text(tag_name(game, fighter), None, size as u16, 1.0).width)
         .into_iter()
         .fold(0.0, f32::max)
         + 18.0;
@@ -917,14 +920,13 @@ fn draw_tags(game: &Game, view: rp::View, palette: &Palette) {
             continue;
         };
         let at = view.to_screen(top);
-        let (text, accent) = tag_name(game, fighter, palette);
         let stamina = game
             .world
             .fighter_stamina(fighter)
             .map_or(1.0, |stamina| stamina.both()) as f32;
         tags.push(Tag {
-            text,
-            accent,
+            text: tag_name(game, fighter).to_string(),
+            accent: FIGHTERS[fighter],
             x: at.x as f32 - w * 0.5,
             y: at.y as f32 - TAG_HEIGHT - STAMINA_GAP - STAMINA_HEIGHT - 10.0,
             w,
@@ -1038,7 +1040,7 @@ fn draw_button(
     palette: &Palette,
 ) {
     let (fighter, accent) = match button {
-        Button::Act(fighter, Act::Jab | Act::Cross) => (fighter, palette.blood_fresh),
+        Button::Act(fighter, Act::Jab | Act::Cross) => (fighter, FIGHTERS[fighter]),
         Button::Hold(fighter, Hold::Block) => (fighter, palette.tool_accent),
         Button::Act(fighter, _) | Button::Hold(fighter, _) => (fighter, palette.hud_border),
         _ => {
