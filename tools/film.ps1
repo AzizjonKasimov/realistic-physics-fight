@@ -34,7 +34,8 @@ The step the film starts at (default 0): the script still plays from the
 start, but only frames from this step on go in the film.
 
 .PARAMETER Level
-The computer opponent's level: easy, normal (the default), or hard.
+The computer opponent's level: easy, normal (the default), hard, or dummy,
+which only stands there.
 
 .PARAMETER Rounds
 How many rounds the bout has (the game's 3). -RoundSeconds and -BreakSeconds
@@ -63,7 +64,7 @@ param(
     [double]$Slow = 1.0,
     [int]$From = 0,
     [int]$Frames = 0,
-    [ValidateSet("easy", "normal", "hard")][string]$Level = "normal",
+    [ValidateSet("easy", "normal", "hard", "dummy")][string]$Level = "normal",
     [int]$Rounds = 0,
     [double]$RoundSeconds = 0,
     [double]$BreakSeconds = 0,
@@ -109,6 +110,7 @@ $arguments = @("--capture", (Join-Path $framesDir "$name.png"), "--every", "$Eve
 if ($Script) { $arguments += @("--script", $Script) }
 if ($Gesture) { $arguments += @("--gesture", $Gesture) }
 if ($Frames -gt 0) { $arguments += @("--frames", "$Frames") }
+if ($From -gt 0) { $arguments += @("--from", "$From") }
 $arguments += @("--level", $Level)
 $invariant = [Globalization.CultureInfo]::InvariantCulture
 if ($Rounds -gt 0) { $arguments += @("--rounds", "$Rounds") }

@@ -13,7 +13,11 @@
 //! other goes back to its corner, and is knocked out if still down at ten;
 //! three knockdowns end the bout; otherwise more clean punches wins when the
 //! last round ends. Between rounds both fighters go back to their corners.
-//! A fight is started afresh by hand.
+//! Once it is over the players may keep fighting, or start afresh, by hand.
+//!
+//! Kept going, a fight is free (`Game::keep_fighting`): no rounds, no count,
+//! no winner, and arms that never tire, for the fun of it (the user's idea,
+//! 2026-12-22). Against the dummy (`Level::Dummy`) it is so from the start.
 
 use realistic_physics as rp;
 use rp::scenarios::SCENARIO_WIDTH;
@@ -21,7 +25,7 @@ use rp::scenarios::SCENARIO_WIDTH;
 use crate::bout::{self, Bell, Bout, Outcome, Rules};
 use crate::camera::Camera;
 use crate::controls::{Act, Hold};
-use crate::opponent::{self, Distances, Itself, Level, Opponent, Sight};
+use crate::opponent::{self, Fighters, Itself, Level, Opponent, Sight};
 use crate::pacing::Pacing;
 use crate::page::{self, Moment};
 
@@ -50,8 +54,13 @@ const STEP: f64 = 0.13;
 const AI_RING_HALF: f64 = 0.80;
 const AI_STEP: f64 = 0.17;
 
-/// The distances the fighters fight at, by who moves them.
-fn distances(materials: &rp::Materials) -> Distances {
+/// How long real boxers rest between rounds, in seconds: a break rests the
+/// arms of the fighters the engine's movement AI moves as long as that,
+/// however short it is on the clock.
+const BOXERS_BREAK: f64 = 60.0;
+
+/// What the opponent knows of the fighters' bodies, by who moves them.
+fn fighters(materials: &rp::Materials) -> Fighters {
     if materials.fighters_by_ai {
         opponent::BY_AI
     } else {
@@ -173,7 +182,7 @@ impl Game {
         if materials.fighters_by_ai {
             bout.counting = bout::AI_COUNTING_SPEED;
         }
-        Game {
+        let mut game = Game {
             rim: rp::draw::SkinRim::of(&world),
             camera: Camera::default(),
             world,
@@ -187,20 +196,26 @@ impl Game {
             told: [[false; 3]; 2],
             walking: [None; 2],
             feels: Vec::new(),
-            opponent: Opponent::new(level, seed).at(distances(&materials)),
+            opponent: Opponent::new(level, seed).with(fighters(&materials)),
             second_player: None,
             names: [None, None],
             seed,
             bout,
             corners,
             materials,
+        };
+        if level == Level::Dummy {
+            game.go_free();
+            page::tell(Moment::Dummy);
         }
+        game
     }
 
-    /// The distances its fighters fight at, for the bout trial.
+    /// The distances its fighters fight at and how they tire, for the bout
+    /// trial.
     #[cfg(test)]
-    pub fn distances(&self) -> Distances {
-        distances(&self.materials)
+    pub fn fighters(&self) -> Fighters {
+        fighters(&self.materials)
     }
 
     /// How the fight ended and how many seconds ago, once it has.
@@ -237,6 +252,31 @@ impl Game {
     /// The fight afresh against an opponent of the same level.
     pub fn restart(&mut self) {
         self.restart_at(self.level());
+    }
+
+    /// The players keep fighting once the fight is over: it goes on as a free
+    /// one from where the fighters stand, hurt as they are, their arms fresh
+    /// again. A fight still under way goes on as it is.
+    pub fn keep_fighting(&mut self) {
+        if self.outcome().is_some() {
+            self.go_free();
+            page::tell(Moment::KeepFighting);
+        }
+    }
+
+    /// The fight is a free one from here on (`Bout::go_free`): both fighters'
+    /// arms are fresh and never tire, in this world alone, so that the next
+    /// fight tires them as ever, and the opponent begins with nothing on its
+    /// mind.
+    fn go_free(&mut self) {
+        self.bout.go_free();
+        self.opponent.new_round();
+        for fighter in [LEFT, RIGHT] {
+            self.world.rest_arms(fighter, f64::INFINITY);
+        }
+        self.world
+            .set_setting("muscle_fatigue", "0")
+            .expect("the engine's setting for how fast arms tire");
     }
 
     /// `fighter`'s player presses for `act`, made on the next step.
@@ -427,6 +467,7 @@ impl Game {
                 .iter()
                 .any(|punch| punch.on == RIGHT && punch.struck == rp::Struck::Body),
             their_tiredness: self.tiredness(LEFT),
+            tireless: self.bout.free(),
         }
     }
 
@@ -447,11 +488,11 @@ impl Game {
         }
     }
 
-    /// While the referee counts over the other fighter, `fighter` goes back
-    /// to the ring's edge on its side, as a boxer goes to a neutral corner,
-    /// out of the way of the fighter getting up. Sent to where it began the
-    /// fight instead, a step out of the other's reach, it stood over the
-    /// fighter down, which got up under it.
+    /// While the other fighter is down, `fighter` goes back to the ring's
+    /// edge on its side, as a boxer goes to a neutral corner while the
+    /// referee counts, out of the way of the fighter getting up. Sent to
+    /// where it began the fight instead, a step out of the other's reach, it
+    /// stood over the fighter down, which got up under it.
     fn walk_to_neutral_corner(&mut self, fighter: usize) {
         let side = if fighter == LEFT { -1.0 } else { 1.0 };
         let (half, step) = self.ring();
@@ -510,6 +551,11 @@ impl Game {
             // of, and stands in its stance.
             if self.bout.outcome().is_some() {
                 self.holds[RIGHT] = [false; 3];
+            } else if self.bout.free() && self.world.fighter_fallen(LEFT) {
+                // Nobody counts in a free fight, but the opponent gives the
+                // player the same room to get up, and starts afresh after.
+                self.opponent.new_round();
+                self.walk_to_neutral_corner(RIGHT);
             } else {
                 let me = Itself {
                     doing: self.world.fighter_doing(RIGHT).unwrap_or_default(),
@@ -585,6 +631,7 @@ impl Game {
     /// keys nor the computer opponent play, and the game's rules change
     /// none of them, so a recorded bout plays again step for step as it
     /// did. The bout's clock and count and the camera go on as in `step`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn step_moves(&mut self, moves: &[(usize, rp::Move)]) {
         self.step_world(moves);
     }
@@ -606,6 +653,17 @@ impl Game {
             if bout::clean(punch.struck) {
                 self.feels
                     .extend([Feel::Landed(punch.by), Feel::Hit(punch.on)]);
+            }
+        }
+        if self.ai_moves() && matches!(self.bout.stage(), bout::Stage::Break(_)) {
+            // The break's seconds each rest the arms as their share of a
+            // boxer's minute does. Left to the seconds alone, a break gave
+            // back one or two points in a hundred of the arms' strength, the
+            // stance working them all the while, and by the third round the
+            // punches hurt nobody (2026-12-22).
+            let seconds = dt * BOXERS_BREAK / self.bout.rules.break_seconds;
+            for fighter in [LEFT, RIGHT] {
+                self.world.rest_arms(fighter, seconds);
             }
         }
         let bell = self.bout.tick(dt, self.world.landed_punches(), down);
@@ -1072,6 +1130,195 @@ mod tests {
                 "it threw a punch {step} steps on"
             );
         }
+    }
+
+    /// A bout of one round `seconds` long, against an opponent of the
+    /// normal level.
+    fn short_bout(seed: u64, seconds: f64, materials: rp::Materials) -> Game {
+        let rules = Rules {
+            rounds: 1,
+            round_seconds: seconds,
+            break_seconds: 1.0,
+        };
+        Game::with(seed, Level::Normal, rules, materials)
+    }
+
+    /// Once a fight is over the players may keep fighting: it goes on with no
+    /// clock, no count, and no end, both fighters' arms full and never
+    /// tiring, and the opponent, which had stopped, fights back. The next
+    /// fight is a bout again, whose arms tire. A fight still under way is
+    /// not kept going.
+    #[test]
+    fn kept_going_a_fight_is_free_and_the_opponent_fights_back() {
+        let mut game = short_bout(5, 8.0, rp::Materials::default());
+        let punch_on = |game: &mut Game, count: usize| {
+            for step in 0..count {
+                if step % 25 == 0 {
+                    game.press(LEFT, Act::Cross);
+                }
+                game.step();
+            }
+        };
+        punch_on(&mut game, 60);
+        game.keep_fighting();
+        assert!(!game.bout.free(), "it let a fight under way go free");
+        punch_on(&mut game, 12 * 60);
+        assert!(game.outcome().is_some(), "the bout is not over");
+        assert!(game.tiredness(LEFT) > 0.0, "the punches tired nobody");
+        game.keep_fighting();
+        assert!(game.bout.free() && game.outcome().is_none());
+        let mut punched = false;
+        for _ in 0..30 * 60 {
+            punch_on(&mut game, 1);
+            assert_eq!(
+                [LEFT, RIGHT].map(|fighter| game.tiredness(fighter)),
+                [0.0; 2]
+            );
+            assert!(game.bout.free() && game.bout.count().is_none());
+            punched |= game.world.striking_body() == Some(RIGHT);
+        }
+        assert!(punched, "the opponent never fought back");
+        game.restart();
+        assert!(matches!(game.bout.stage(), bout::Stage::Round(1)));
+        punch_on(&mut game, 5 * 60);
+        assert!(game.tiredness(LEFT) > 0.0, "the next fight tires nobody");
+    }
+
+    /// In a free fight nobody counts over a player knocked down, but the
+    /// opponent leaves room to get up: it goes back and throws nothing until
+    /// the player stands, and then fights on.
+    #[test]
+    fn in_a_free_fight_the_opponent_lets_the_player_get_up() {
+        let mut game = short_bout(5, 0.5, easy_knockouts());
+        steps(&mut game, 40);
+        game.keep_fighting();
+        let mut down_for = 0;
+        let mut knockdowns = 0;
+        let mut punches_after = 0;
+        for _ in 0..90 * 60 {
+            game.step();
+            assert!(game.bout.count().is_none() && game.outcome().is_none());
+            if game.world.fighter_fallen(LEFT) {
+                down_for += 1;
+                // The punch that knocked it down comes back first.
+                assert!(
+                    down_for < 40 || game.world.striking_body() != Some(RIGHT),
+                    "it punched a player {down_for} steps after they went down"
+                );
+                if down_for == 180 {
+                    knockdowns += 1;
+                    assert!(
+                        game.apart() > opponent::BY_HAND.reach,
+                        "it stood {:.2} body heights from the player down",
+                        game.apart()
+                    );
+                }
+            } else {
+                down_for = 0;
+                if knockdowns > 0 && game.world.striking_body() == Some(RIGHT) {
+                    punches_after += 1;
+                }
+            }
+            if knockdowns > 1 && punches_after > 0 {
+                break;
+            }
+        }
+        assert!(
+            knockdowns > 0 && punches_after > 0,
+            "{knockdowns} knockdowns, then {punches_after} steps of punching"
+        );
+    }
+
+    /// The dummy only stands there. The fight against it is free from the
+    /// start: it stays where it is while nobody touches it, the player's
+    /// punches land and are counted, one that knocks it down brings no count,
+    /// and it gets up again and still does nothing.
+    #[test]
+    fn the_dummy_takes_punches_and_never_fights_back() {
+        let mut game = Game::with(3, Level::Dummy, Rules::default(), easy_knockouts());
+        assert!(game.bout.free());
+        let stood = game.stands(RIGHT);
+        steps(&mut game, 10 * 60);
+        assert!(
+            (game.stands(RIGHT) - stood).abs() < 0.01,
+            "left alone it moved from {stood:.3} to {:.3}",
+            game.stands(RIGHT)
+        );
+        let mut falls = 0;
+        let mut was_down = false;
+        for step in 0..60 * 60 {
+            if step % 40 == 0 {
+                game.press(
+                    LEFT,
+                    if game.apart() > 0.62 {
+                        Act::StepIn
+                    } else {
+                        Act::Cross
+                    },
+                );
+            }
+            let moves = game.step();
+            assert!(
+                moves.iter().all(|&(fighter, _)| fighter == LEFT),
+                "the dummy did {moves:?}"
+            );
+            assert!(game.bout.free() && game.bout.count().is_none());
+            let down = game.world.fighter_fallen(RIGHT);
+            falls += usize::from(down && !was_down);
+            was_down = down;
+        }
+        assert!(falls > 0, "a minute of crosses never knocked it down");
+        assert!(game.bout.clean()[LEFT] > 3, "{:?}", game.bout.clean());
+        assert_eq!(game.bout.clean()[RIGHT], 0);
+        assert_eq!(game.tiredness(LEFT), 0.0);
+        steps(&mut game, 15 * 60);
+        assert!(!game.world.fighter_fallen(RIGHT), "it never got up");
+    }
+
+    /// Between rounds the arms of the fighters the engine's movement AI
+    /// moves get back what a boxer's do in a minute, most of what they lost,
+    /// however short the break is on the clock; a break of the hand-written
+    /// fighters gives back only what its own seconds do.
+    #[test]
+    fn a_break_rests_the_ais_arms_as_a_boxers_minute_does() {
+        // How much of the strength the player's arms lost in a round they
+        // get back in the break after it.
+        let given_back = |ai_moves: bool| {
+            let rules = Rules {
+                rounds: 2,
+                round_seconds: 10.0,
+                break_seconds: 3.0,
+            };
+            let materials = rp::Materials {
+                fighters_by_ai: ai_moves,
+                ..rp::Materials::default()
+            };
+            let mut game = Game::with(1, Level::Normal, rules, materials);
+            game.world.set_setting("muscle_fatigue", "120").unwrap();
+            let mut lost = 0.0;
+            loop {
+                game.second_player_joins();
+                match game.bout.stage() {
+                    bout::Stage::Round(1) => {
+                        game.press(LEFT, Act::Cross);
+                        lost = game.tiredness(LEFT);
+                    }
+                    bout::Stage::Break(_) => {}
+                    _ => return (lost, 1.0 - game.tiredness(LEFT) / lost),
+                }
+                game.step();
+            }
+        };
+        let (lost, back) = given_back(true);
+        assert!(
+            lost > 0.05 && (0.5..0.95).contains(&back),
+            "of {lost:.3} lost, the break gave back {back:.2}"
+        );
+        let (lost, back) = given_back(false);
+        assert!(
+            lost > 0.05 && back < 0.3,
+            "by hand, of {lost:.3} lost, the break gave back {back:.2}"
+        );
     }
 
     /// A clean punch is felt by both players' controllers: the one whose

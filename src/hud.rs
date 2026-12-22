@@ -8,9 +8,10 @@
 //! the key that makes its move, or once the player uses a game controller
 //! the controller's own button (`glyphs.rs`). A second player's keys are
 //! written between them. Between rounds a card gives the score, and once
-//! the fight is over a card says how it ended and who won. The fighters are
-//! drawn by the engine (`rp::draw`), as large as fits between the two rows
-//! with the room the camera leaves them (`camera.rs`).
+//! the fight is over a card says how it ended and who won, with a button to
+//! fight again and one to keep fighting. The fighters are drawn by the
+//! engine (`rp::draw`), as large as fits between the two rows with the room
+//! the camera leaves them (`camera.rs`).
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -45,6 +46,18 @@ const BUTTON_GAP: f32 = 6.0;
 const FIGHTER_SIDE_MARGIN: f64 = 12.0;
 /// Windows narrower than this get the buttons' short labels.
 const NARROW_WIDTH: f32 = 760.0;
+/// The room round a card's lines at its sides, and above and under them.
+const CARD_PAD: Vec2 = vec2(26.0, 12.0);
+/// The card that ends a fight: how wide it is where the window has room for
+/// it, the sizes of its three lines (how the fight ended, who won, and by
+/// what), and its two buttons, as tall as a finger needs (44 px, Apple's
+/// least for a touch target), with the room over them.
+const ENDING_WIDTH: f32 = 360.0;
+const ENDING_TEXT: [f32; 3] = [34.0, 18.0, 16.0];
+const CHOICE_HEIGHT: f32 = 44.0;
+const CHOICE_GAP: f32 = 12.0;
+/// The ink of the words on a button filled with the accent colour.
+const ON_ACCENT: Color = Color::new(0.10, 0.07, 0.02, 1.0);
 /// Every size the HUD writes text at.
 const TEXT_SIZES: [f32; 9] = [13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 20.0, 28.0, 34.0];
 
@@ -157,6 +170,43 @@ impl Layout {
         self.buttons
             .retain(|(button, _)| !matches!(button, Button::Hold(..)));
         self
+    }
+
+    /// The same layout with the two buttons of the card that ends a fight,
+    /// while it stands.
+    pub fn with_choices(self) -> Layout {
+        let under = under_the_round(&self);
+        self.with_choices_under(under)
+    }
+
+    /// `with_choices` for a card that stands no higher than `under`.
+    fn with_choices_under(mut self, under: f32) -> Layout {
+        let (_, choices) = self.ending(under);
+        self.buttons.extend(choices);
+        self
+    }
+
+    /// Where the card that ends a fight stands, no higher than `under`, and
+    /// its two buttons. It stands in one place however the camera follows
+    /// the fighters meanwhile: a button that moved would be missed.
+    fn ending(&self, under: f32) -> (Rect, [(Button, Rect); 2]) {
+        let wide = ENDING_WIDTH.min(self.width - 2.0 * MARGIN);
+        let tall = 2.0 * CARD_PAD.y + lines_tall(&ENDING_TEXT) + CHOICE_GAP + CHOICE_HEIGHT;
+        let card = card_place(self, &Camera::default(), wide, tall, under);
+        let each = (wide - 2.0 * CARD_PAD.y - BUTTON_GAP) * 0.5;
+        let (left, top) = (
+            card.x + CARD_PAD.y,
+            card.bottom() - CARD_PAD.y - CHOICE_HEIGHT,
+        );
+        let choice = |column: f32| {
+            let x = left + column * (each + BUTTON_GAP);
+            Rect::new(x, top, each, CHOICE_HEIGHT)
+        };
+        let choices = [
+            (Button::Again, choice(0.0)),
+            (Button::KeepFighting, choice(1.0)),
+        ];
+        (card, choices)
     }
 
     /// The button at screen position `at`, if any.
@@ -361,6 +411,8 @@ pub fn draw_parts(game: &Game, layout: &Layout, held: &[Button], parts: Parts) {
     for &(button, rect) in &layout.buttons {
         let shown = match button {
             Button::Act(..) | Button::Hold(..) => parts.buttons,
+            // Drawn with their card (`draw_ending`).
+            Button::Again | Button::KeepFighting => false,
             _ => parts.chips,
         };
         if shown {
@@ -380,10 +432,10 @@ pub fn draw_parts(game: &Game, layout: &Layout, held: &[Button], parts: Parts) {
         draw_count(game, layout, count, &palette);
     }
     if let Some((outcome, since)) = game.outcome() {
-        draw_ending(game, layout, outcome, since, &palette);
+        draw_ending(game, layout, outcome, since, held, &palette);
     }
     if !game.running {
-        draw_paused(layout, &palette);
+        draw_paused(game, layout, &palette);
     }
 }
 
@@ -404,9 +456,16 @@ fn right_fighter(game: &Game) -> String {
 
 /// The card that ends a fight: KNOCKOUT for a fighter still down at ten,
 /// STOPPED after a third knockdown, with who won and in which round, or
-/// after the last round the DECISION on clean punches; and how to fight
-/// again.
-fn draw_ending(game: &Game, layout: &Layout, outcome: Outcome, since: f64, palette: &Palette) {
+/// after the last round the DECISION on clean punches; and its two buttons,
+/// those in `held` drawn pressed.
+fn draw_ending(
+    game: &Game,
+    layout: &Layout,
+    outcome: Outcome,
+    since: f64,
+    held: &[Button],
+    palette: &Palette,
+) {
     let shown = (since / ENDING_FADE_SECONDS).min(1.0) as f32;
     let [yours, theirs] = game.bout.clean();
     let winner = |fighter: Option<usize>| match fighter {
@@ -429,36 +488,81 @@ fn draw_ending(game: &Game, layout: &Layout, outcome: Outcome, since: f64, palet
         ),
         Outcome::Decision { winner: fighter } => {
             let (most, least) = (yours.max(theirs), yours.min(theirs));
+            let punches = if most == 1 { "punch" } else { "punches" };
             let detail = if fighter.is_some() {
-                format!("{most} clean punches to {least}")
+                format!("{most} clean {punches} to {least}")
             } else {
-                format!("{most} clean punches each")
+                format!("{most} clean {punches} each")
             };
             ("DECISION", winner(fighter), detail)
         }
     };
-    // Named as the restart button along the top says it, or as the
-    // controller's button that starts the next fight.
-    let pad_again = layout
-        .prompts
-        .left
-        .map(|kind| Glyph::Face(kind, Face::Bottom));
-    let again = if pad_again.is_some() {
-        "Press \u{1} to fight again"
-    } else if !layout.touch {
-        "Press R to fight again"
-    } else if layout.narrow {
-        "Tap R to fight again"
-    } else {
-        "Tap restart to fight again"
-    };
+    let [title_size, result_size, detail_size] = ENDING_TEXT;
     let lines = [
-        (title, 34.0, palette.tool_accent),
-        (result.as_str(), 18.0, palette.hud_text),
-        (detail.as_str(), 16.0, palette.hud_text),
-        (again, 15.0, palette.hud_muted),
+        (title, title_size, palette.tool_accent),
+        (result.as_str(), result_size, palette.hud_text),
+        (detail.as_str(), detail_size, palette.hud_text),
     ];
-    draw_card(game, layout, &lines, shown, 0.92, palette, pad_again);
+    let (card, choices) = layout.ending(under_the_round(layout));
+    draw_card_at(card, &lines, shown, 0.92, palette);
+    for (button, rect) in choices {
+        let pressed = held.contains(&button);
+        draw_choice(layout, button, rect, pressed, shown, palette);
+    }
+}
+
+/// One of the two buttons of the card that ends a fight, shown as far as
+/// `shown` from 0 to 1: its name, after the key that presses it or the
+/// controller's button that does while the player uses one. KEEP FIGHTING is
+/// filled with the accent colour: FIGHT AGAIN has the restart button too.
+fn draw_choice(
+    layout: &Layout,
+    button: Button,
+    rect: Rect,
+    held: bool,
+    shown: f32,
+    palette: &Palette,
+) {
+    let filled = button == Button::KeepFighting;
+    let (name, key, face) = if filled {
+        ("KEEP FIGHTING", "F", Face::Right)
+    } else {
+        ("FIGHT AGAIN", "R", Face::Bottom)
+    };
+    let (fill, edge, ink) = if filled {
+        (palette.tool_accent, palette.tool_accent, ON_ACCENT)
+    } else {
+        (palette.hud_back, palette.hud_muted, palette.hud_text)
+    };
+    let fade = |colour: Color| with_alpha(colour, shown * colour.a);
+    let Rect { x, y, w, h } = rect;
+    draw_rectangle(x, y, w, h, fade(fill));
+    if held {
+        draw_rectangle(x, y, w, h, with_alpha(palette.hud_text, 0.25 * shown));
+    }
+    draw_rectangle_lines(x, y, w, h, 2.0, fade(edge));
+    let size = 16.0;
+    let measure = |text: &str| measure_text(text, None, size as u16, 1.0).width;
+    let glyph = layout.prompts.left.map(|kind| Glyph::Face(kind, face));
+    let cap = match glyph {
+        Some(glyph) => glyph.width(glyphs::SIZE),
+        None if layout.touch => 0.0,
+        None => measure(key) + 12.0,
+    };
+    let gap = if cap > 0.0 { 8.0 } else { 0.0 };
+    let middle = y + h * 0.5;
+    let left = x + (w - cap - gap - measure(name)) * 0.5;
+    if let Some(glyph) = glyph {
+        // The controllers' signs are drawn whole, never faded.
+        if shown >= 1.0 {
+            glyph.draw(left + cap * 0.5, middle, glyphs::SIZE, palette);
+        }
+    } else if cap > 0.0 {
+        let tall = 20.0;
+        draw_rectangle_lines(left, middle - tall * 0.5, cap, tall, 1.5, fade(ink));
+        draw_text(key, left + 6.0, middle + size * 0.3, size, fade(ink));
+    }
+    draw_text(name, left + cap + gap, middle + size * 0.3, size, fade(ink));
 }
 
 /// The card while the referee counts over a fighter knocked down: the
@@ -494,7 +598,7 @@ fn draw_count(game: &Game, layout: &Layout, count: Count, palette: &Palette) {
         (who.as_str(), 18.0, palette.hud_text),
         (which.as_str(), 15.0, palette.hud_muted),
     ];
-    draw_card(game, layout, &lines, 1.0, 0.85, palette, None);
+    draw_card(game, layout, &lines, palette);
 }
 
 /// The card between two rounds: the round that ended, each fighter's clean
@@ -521,101 +625,87 @@ fn draw_break(game: &Game, layout: &Layout, round: u32, palette: &Palette) {
         (score.as_str(), 16.0, palette.hud_text),
         (next.as_str(), 15.0, palette.hud_muted),
     ];
-    draw_card(game, layout, &lines, 1.0, 0.85, palette, None);
+    draw_card(game, layout, &lines, palette);
 }
 
-/// Where a card's line shows a controller's button (`draw_card`).
-const GLYPH_MARK: char = '\u{1}';
-
-/// A card line's text before and after the controller's button it shows,
-/// if it shows one.
-fn split_at_glyph(text: &str, glyph: Option<Glyph>) -> Option<(&str, Glyph, &str)> {
-    let (before, after) = text.split_once(GLYPH_MARK)?;
-    Some((before, glyph?, after))
+/// The room over a card's line: wider under the title than between the lines
+/// under it.
+fn line_gap(line: usize) -> f32 {
+    match line {
+        0 => 0.0,
+        1 => 14.0,
+        _ => 9.0,
+    }
 }
 
-/// A card of `lines`, each a text, its size, and its colour, shown as far
-/// as `shown` from 0 to 1, its back `back` opaque; `glyph` is drawn where a
-/// line's text has [`GLYPH_MARK`]. It stands in the room above the fighters
-/// where there is room for it, as on a phone held upright, and otherwise
-/// over the top of the fight, clear of a fighter lying on the floor.
-fn draw_card(
-    game: &Game,
-    layout: &Layout,
+/// How tall a card's lines of text of these `sizes` stand together.
+fn lines_tall(sizes: &[f32]) -> f32 {
+    let lines = sizes.iter().enumerate();
+    lines.map(|(line, size)| size + line_gap(line)).sum()
+}
+
+/// The highest a card stands: under the top row and the round's chip, where
+/// the tags it hides were.
+fn under_the_round(layout: &Layout) -> f32 {
+    let chip = round_chip(layout);
+    chip.y + chip.h + 6.0
+}
+
+/// Where a card `wide` by `tall` stands: in the room above the fighters where
+/// there is room for it, as on a phone held upright, and otherwise under the
+/// line `under`, over the top of the fight, clear of a fighter lying on the
+/// floor.
+fn card_place(layout: &Layout, camera: &Camera, wide: f32, tall: f32, under: f32) -> Rect {
+    let above = layout.fighters_frame(camera).origin.y as f32 - layout.top;
+    let y = if above >= tall + 2.0 * MARGIN {
+        layout.top + (above - tall) * 0.5
+    } else {
+        under
+    };
+    Rect::new((layout.width - wide) * 0.5, y, wide, tall)
+}
+
+/// A card of `lines`, each a text, its size, and its colour, as large as they
+/// need.
+fn draw_card(game: &Game, layout: &Layout, lines: &[(&str, f32, Color)], palette: &Palette) {
+    let widest = lines
+        .iter()
+        .map(|&(text, size, _)| measure_text(text, None, size as u16, 1.0).width)
+        .fold(0.0, f32::max);
+    let sizes: Vec<f32> = lines.iter().map(|&(_, size, _)| size).collect();
+    let place = card_place(
+        layout,
+        &game.camera,
+        widest + 2.0 * CARD_PAD.x,
+        lines_tall(&sizes) + 2.0 * CARD_PAD.y,
+        under_the_round(layout),
+    );
+    draw_card_at(place, lines, 1.0, 0.85, palette);
+}
+
+/// A card at `place` with its `lines` from its top down, shown as far as
+/// `shown` from 0 to 1, its back `back` opaque.
+fn draw_card_at(
+    place: Rect,
     lines: &[(&str, f32, Color)],
     shown: f32,
     back: f32,
     palette: &Palette,
-    glyph: Option<Glyph>,
 ) {
-    // A wider gap under the title than between the lines under it.
-    let gap = |line: usize| match line {
-        0 => 0.0,
-        1 => 14.0,
-        _ => 9.0,
-    };
-    let measure = |text: &str, size: f32| measure_text(text, None, size as u16, 1.0).width;
-    // A controller's button stands a little taller than the line's letters.
-    let glyph_size = |size: f32| size * 1.25;
-    let line_width = |text: &str, size: f32| match split_at_glyph(text, glyph) {
-        Some((before, glyph, after)) => {
-            measure(before, size) + glyph.width(glyph_size(size)) + measure(after, size)
-        }
-        None => measure(text, size),
-    };
-    let widest = lines
-        .iter()
-        .map(|&(text, size, _)| line_width(text, size))
-        .fold(0.0, f32::max);
-    let (pad_x, pad_y) = (26.0, 12.0);
-    let tall = lines
-        .iter()
-        .enumerate()
-        .map(|(line, &(_, size, _))| size + gap(line))
-        .sum::<f32>()
-        + 2.0 * pad_y;
-    let wide = widest + 2.0 * pad_x;
-    let above = layout.fighters_frame(&game.camera).origin.y as f32 - layout.top;
-    // Under the top row and the round's chip, where the tags it hides were.
-    let chip = round_chip(layout);
-    let under_the_top = chip.y + chip.h + 6.0;
-    let y = if above >= tall + 2.0 * MARGIN {
-        layout.top + (above - tall) * 0.5
-    } else {
-        under_the_top
-    };
-    let x = (layout.width - wide) * 0.5;
-    draw_rectangle(x, y, wide, tall, with_alpha(palette.hud_back, back * shown));
-    draw_rectangle_lines(
-        x,
-        y,
-        wide,
-        tall,
-        2.0,
-        with_alpha(palette.tool_accent, shown),
-    );
-    let mut baseline = y + pad_y;
+    let Rect { x, y, w, h } = place;
+    draw_rectangle(x, y, w, h, with_alpha(palette.hud_back, back * shown));
+    draw_rectangle_lines(x, y, w, h, 2.0, with_alpha(palette.tool_accent, shown));
+    let mut baseline = y + CARD_PAD.y;
     for (line, &(text, size, colour)) in lines.iter().enumerate() {
-        baseline += gap(line) + size;
-        let left = (layout.width - line_width(text, size)) * 0.5;
-        let colour = with_alpha(colour, shown * colour.a);
-        match split_at_glyph(text, glyph) {
-            Some((before, glyph, after)) => {
-                let wide = glyph.width(glyph_size(size));
-                draw_text(before, left, baseline - size * 0.2, size, colour);
-                let at = left + measure(before, size);
-                glyph.draw(
-                    at + wide * 0.5,
-                    baseline - size * 0.55,
-                    glyph_size(size),
-                    palette,
-                );
-                draw_text(after, at + wide, baseline - size * 0.2, size, colour);
-            }
-            None => {
-                draw_text(text, left, baseline - size * 0.2, size, colour);
-            }
-        }
+        baseline += line_gap(line) + size;
+        let wide = measure_text(text, None, size as u16, 1.0).width;
+        draw_text(
+            text,
+            x + (w - wide) * 0.5,
+            baseline - size * 0.2,
+            size,
+            with_alpha(colour, shown * colour.a),
+        );
     }
 }
 
@@ -723,7 +813,7 @@ fn round_chip(layout: &Layout) -> Rect {
 
 /// The round under way and its clock, or the rest's, the player's clean
 /// punches at its left and the other fighter's at its right. Once the fight
-/// is over, the last round and the counts stay.
+/// is over, the last round and the counts stay; a free fight has no round.
 fn draw_round(game: &Game, layout: &Layout, palette: &Palette) {
     let bout = &game.bout;
     let rounds = bout.rules.rounds;
@@ -737,6 +827,7 @@ fn draw_round(game: &Game, layout: &Layout, palette: &Palette) {
             )
         }
         (Stage::Break(_), Some(left)) => format!("REST  0:{:02}", left.ceil() as u32),
+        (Stage::Free, _) => "FREE FIGHT".to_string(),
         _ => format!("ROUND {}/{rounds}", bout.round()),
     };
     let [yours, theirs] = bout.clean();
@@ -796,6 +887,7 @@ fn tag_name(game: &Game, fighter: usize, palette: &Palette) -> (String, Color) {
     let (text, accent) = match fighter {
         LEFT => ("YOU", palette.tool_accent),
         _ if game.second_player_plays() => ("PLAYER 2", palette.hud_text),
+        _ if game.level() == Level::Dummy => ("DUMMY", OPPONENT),
         _ => ("OPPONENT", OPPONENT),
     };
     (game.phone_name(fighter).unwrap_or(text).to_string(), accent)
@@ -1076,11 +1168,17 @@ fn draw_second_players_keys(layout: &Layout, palette: &Palette) {
     };
     let (from, to) = (step_in.x + step_in.w, jab.x);
     let switch;
-    let mut lines = vec![
-        "PLAYER 2 PLAYS THE RIGHT FIGHTER",
-        "ARROWS  step, lean back, duck",
-        ",  jab     .  cross     /  block",
-    ];
+    let mut lines = vec!["PLAYER 2 PLAYS THE RIGHT FIGHTER"];
+    // A fighter the AI moves has no block, duck, or lean back, so its layout
+    // has no button for them.
+    if rect_of(Button::Hold(LEFT, Hold::Block)).is_some() {
+        lines.extend([
+            "ARROWS  step, lean back, duck",
+            ",  jab     .  cross     /  block",
+        ]);
+    } else {
+        lines.extend(["ARROWS  step", ",  jab     .  cross"]);
+    }
     // With a game controller connected, a second one plays it too.
     if let Some(kind) = layout.prompts.connected {
         switch = format!("{}  switches a controller's fighter", kind.switch_name());
@@ -1155,7 +1253,11 @@ fn top_label(
         Button::Sound if muted => ("M off", "M  sound off", "sound off"),
         Button::Sound => ("M", "M  sound", "sound"),
         Button::Sandbox => ("<", "< Sandbox", "< Sandbox"),
-        Button::Level | Button::Act(..) | Button::Hold(..) => ("", "", ""),
+        Button::Level
+        | Button::Again
+        | Button::KeepFighting
+        | Button::Act(..)
+        | Button::Hold(..) => ("", "", ""),
     };
     if narrow {
         short
@@ -1189,8 +1291,10 @@ fn draw_chip(x: f32, y: f32, w: f32, label: &str, accent: Color, palette: &Palet
     );
 }
 
-/// The fight stands still, and says how to go on.
-fn draw_paused(layout: &Layout, palette: &Palette) {
+/// The fight stands still. A free fight has no end, so for a player with a
+/// controller, which has no button for restarting, its pause also shows the
+/// button that starts the next fight.
+fn draw_paused(game: &Game, layout: &Layout, palette: &Palette) {
     let text = "PAUSED";
     let size = 34.0;
     let measure = measure_text(text, None, size as u16, 1.0);
@@ -1206,6 +1310,27 @@ fn draw_paused(layout: &Layout, palette: &Palette) {
         with_alpha(palette.hud_back, 0.9),
     );
     draw_text(text, x, y, size, palette.hud_text);
+    if let (Some(kind), true) = (layout.prompts.left, game.bout.free()) {
+        let (text, size) = ("starts a new fight", 16.0);
+        let glyph = Glyph::Face(kind, Face::Bottom);
+        let wide = glyph.width(glyphs::SIZE) + 8.0;
+        let left = (layout.width - wide - measure_text(text, None, size as u16, 1.0).width) * 0.5;
+        let y = y + 44.0;
+        draw_rectangle(
+            left - 12.0,
+            y - 20.0,
+            layout.width - 2.0 * (left - 12.0),
+            32.0,
+            with_alpha(palette.hud_back, 0.9),
+        );
+        glyph.draw(
+            left + glyph.width(glyphs::SIZE) * 0.5,
+            y - 4.0,
+            glyphs::SIZE,
+            palette,
+        );
+        draw_text(text, left + wide, y + 1.0, size, palette.hud_text);
+    }
 }
 
 #[cfg(test)]
@@ -1252,6 +1377,40 @@ mod tests {
                 wanted.is_empty(),
                 "{width}x{height}: no button for {wanted:?}"
             );
+        }
+    }
+
+    /// Once a fight is over, its card's two buttons stand side by side in the
+    /// card, on the screen and clear of every other button at every size, so
+    /// that a finger on one presses nothing else, large enough for one; and
+    /// the card stands clear of the round's chip, in the top row or in a row
+    /// of its own under it.
+    #[test]
+    fn the_ending_cards_two_buttons_are_easy_to_press() {
+        let chip_rows = [1.0, 2.0].map(|rows| MARGIN + rows * (CHIP_HEIGHT + 6.0));
+        for (width, height, touch) in WINDOWS.into_iter().chain([(320.0, 568.0, true)]) {
+            for under in chip_rows {
+                let layout =
+                    Layout::without_buttons(width, height, touch).with_choices_under(under);
+                let (card, choices) = layout.ending(under);
+                assert!(card.x >= 0.0 && card.right() <= width && card.y >= under);
+                assert!(card.bottom() <= height);
+                for (button, rect) in choices {
+                    let at = format!("{width}x{height}: {button:?} at {rect:?}");
+                    assert!(rect.w >= 100.0 && rect.h >= 44.0, "{at} is small");
+                    assert!(
+                        card.contains(rect.point()) && card.contains(rect.point() + rect.size()),
+                        "{at} leaves its card {card:?}"
+                    );
+                    for &(other, other_rect) in &layout.buttons {
+                        assert!(
+                            other == button || !rect.overlaps(&other_rect),
+                            "{at} lies over {other:?}"
+                        );
+                    }
+                    assert_eq!(layout.button_at(rect.center()), Some(button));
+                }
+            }
         }
     }
 

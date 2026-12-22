@@ -3,15 +3,29 @@
 //! landed, how the opponent answered, and how the bout ended.
 //!
 //! `cargo test --release print_bouts -- --ignored --nocapture` plays every
-//! level against every scripted player and prints a table; `RP_BOUTS=N`
-//! plays N seeds of each (default 2), `RP_ROUND=S` makes the bouts' rounds
-//! S seconds long (default 30), `RP_ROUNDS=N` plays N of them with the
-//! game's ten seconds' rest between (default 1), and `RP_LEVEL` /
-//! `RP_PLAYER` / `RP_SEED` keep one level, player, or seed. `RP_BARE=1` also
+//! level that fights back against every scripted player and prints a table;
+//! `RP_BOUTS=N` plays N seeds of each (default 2), `RP_ROUND=S` makes the
+//! bouts' rounds S seconds long (default 30), `RP_ROUNDS=N` plays N of them
+//! with the game's ten seconds' rest between (default 1), and `RP_LEVEL` /
+//! `RP_PLAYER` / `RP_SEED` keep one level (`dummy` too, a free fight as long
+//! as the bout would be), player, or seed. `RP_KEEP=S` has the players keep
+//! fighting S seconds once each bout is over, as the card's button does
+//! (`Game::keep_fighting`), and prints what those seconds held; the counts
+//! below go on through them. `RP_FALLS=1` prints each time a fighter went
+//! down, for how long, and how it lay or stood every two seconds of a long
+//! one: a fighter stuck is one that stands or lies the same line after line.
+//! `RP_KEYS=1` prints the player's keys as a script the capture mode plays,
+//! to film a bout as the player would see it, card and playing on included.
+//! `RP_BARE=1` also
 //! counts, for each fighter, the steps on which bone showed through its
 //! unbroken skin, as the engine's checks find it (`rp::inspect::shown`), a
 //! bone that came out beside torn skin counted as a wound for as long as it
-//! keeps showing (`RP_BARE=2` prints each), and the steps on which, while
+//! keeps showing, and one at the world's sides counted as any other, since
+//! the AI's fighters step back as far as them (`RP_BARE=2` prints each,
+//! `RP_BARE_NEAR=PX` with it those at least that far out but not enough to
+//! count, with what each fighter's fist was doing: many near misses show
+//! what a rare failure comes from where a set of bouts holds one or none),
+//! and the steps on which, while
 //! it was down, a joint of it stood folded 20 degrees or more past its range
 //! with its own muscles not pushing it there (`rp::inspect::bent_joints`:
 //! a stop that cannot bear a fallen body's weight lets a joint fold so); the
@@ -21,7 +35,8 @@
 //! changes the engine's settings for every bout, as `--set` does
 //! (`muscle_fatigue=0` to leave the fighters untiring), from the start or,
 //! with `RP_SET_AT=S`, from S seconds into the bout, so a change and the way
-//! before play out from the same moment. `RP_AIS=FOLDER` (with
+//! before play out from the same moment (`name=value@S` for one of them
+//! alone: `fighters_by_ai=true,punch_hits_once=false@40`). `RP_AIS=FOLDER` (with
 //! `RP_SET=fighters_by_ai=true`) has a training run's AIs move the fighters
 //! in place of those built into the engine.
 //!
@@ -37,7 +52,12 @@
 //! muscles and the stop at the end of its range gave
 //! (`rp::inspect::joint_lines`: a joint bent far past its range whose stop
 //! gives little is being folded by more than the stop can bear), and the
-//! limbs pressing on it; and `RP_STORY=1`
+//! limbs pressing on it. `RP_BARE_SKIN=1` with them follows the skin over the
+//! bone instead (`rp::inspect::followed_skin`): how deep the bone's most bare
+//! place, or the one `RP_BARE_PLACE=ALONG,ACROSS` names as shares of its
+//! length, lies under the skin nearest it, how much each phase moved the
+//! skin there and how much the bone, and each fighter's punch: what pressed
+//! the skin in over a skull whose own flesh stayed put. And `RP_STORY=1`
 //! prints every injury the engine's rules decided in each bout, frame by
 //! frame (`rp::inspect::story`).
 //!
@@ -53,8 +73,8 @@ use realistic_physics as rp;
 
 use crate::bout::{self, Outcome, Rules};
 use crate::controls::{Act, Hold};
-use crate::game::{Game, LEFT, RIGHT};
-use crate::opponent::{Distances, Level, BY_HAND};
+use crate::game::{Feel, Game, LEFT, RIGHT};
+use crate::opponent::{Fighters, Level, BY_HAND};
 
 /// A scripted player for the left fighter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +120,10 @@ struct Script {
     state: u64,
     wait: f64,
     guard: f64,
+    /// Whether it holds its guard up, and the keys it pressed, took, or let
+    /// go of on its last step, as a capture's script writes them (`RP_KEYS`).
+    guarding: bool,
+    keys: Vec<&'static str>,
 }
 
 impl Script {
@@ -109,7 +133,19 @@ impl Script {
             state: seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1,
             wait: 0.5,
             guard: 0.0,
+            guarding: false,
+            keys: Vec::new(),
         }
+    }
+
+    fn press(&mut self, game: &mut Game, act: Act) {
+        game.press(LEFT, act);
+        self.keys.push(match act {
+            Act::Jab => "jab1",
+            Act::Cross => "cross1",
+            Act::StepIn => "in1",
+            Act::StepOut => "out1",
+        });
     }
 
     fn unit(&mut self) -> f64 {
@@ -122,18 +158,24 @@ impl Script {
     /// What it presses and holds on a step `dt` long, the fighters `apart`.
     fn play(&mut self, game: &mut Game, dt: f64) {
         let apart = game.apart();
-        let Distances { reach, close } = game.distances();
+        let Fighters { reach, close, .. } = game.fighters();
         let doing = game.world.fighter_doing(LEFT).unwrap_or_default();
+        self.keys.clear();
         self.wait -= dt;
         self.guard -= dt;
         let busy = doing.step.is_some() || doing.punch.is_some();
         let guarding = matches!(self.player, Player::Blocker)
             || (matches!(self.player, Player::Boxer | Player::Paced) && self.guard > 0.0);
         game.hold(LEFT, Hold::Block, guarding);
+        if guarding != self.guarding {
+            self.guarding = guarding;
+            self.keys
+                .push(if guarding { "block1=on" } else { "block1=off" });
+        }
         if matches!(self.player, Player::Spammer | Player::Presser) {
             if self.player == Player::Presser && apart > reach {
                 if !busy {
-                    game.press(LEFT, Act::StepIn);
+                    self.press(game, Act::StepIn);
                 }
                 return;
             }
@@ -143,7 +185,7 @@ impl Script {
                 } else {
                     Act::Cross
                 };
-                game.press(LEFT, punch);
+                self.press(game, punch);
             }
             return;
         }
@@ -151,24 +193,24 @@ impl Script {
             return;
         }
         if apart > reach {
-            game.press(LEFT, Act::StepIn);
+            self.press(game, Act::StepIn);
             self.wait = 0.2;
             return;
         }
         match self.player {
             Player::Idle | Player::Blocker | Player::Spammer | Player::Presser => {}
             Player::Jabber => {
-                game.press(LEFT, Act::Jab);
+                self.press(game, Act::Jab);
                 self.wait = 0.8 + 0.4 * self.unit();
             }
             Player::Boxer | Player::Paced => {
                 let draw = self.unit();
                 if apart < close && draw < 0.15 {
-                    game.press(LEFT, Act::StepOut);
+                    self.press(game, Act::StepOut);
                 } else if draw < 0.55 {
-                    game.press(LEFT, Act::Jab);
+                    self.press(game, Act::Jab);
                 } else {
-                    game.press(LEFT, Act::Cross);
+                    self.press(game, Act::Cross);
                 }
                 self.wait = if self.player == Player::Paced {
                     1.2 + 1.3 * self.unit()
@@ -231,6 +273,10 @@ pub struct Tally {
 /// no room to get up speed).
 pub const PRESSED: f64 = 0.30;
 
+/// How long the card that ends a fight shows before the players keep
+/// fighting (`RP_KEEP`), in seconds, as a person takes a moment to read it.
+const CARD_SECONDS: f64 = 2.5;
+
 /// Landing speeds, in metres a second, under which the trial counts a
 /// clean punch slow.
 pub const SLOW_SPEEDS: [f64; 3] = [6.5, 7.0, 7.5];
@@ -249,7 +295,7 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
         });
     }
     let mut materials = rp::Materials::default();
-    let settings: Vec<(String, String)> = std::env::var("RP_SET")
+    let mut settings: Vec<(String, String)> = std::env::var("RP_SET")
         .ok()
         .map(|settings| {
             settings
@@ -263,16 +309,43 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
         })
         .unwrap_or_default();
     // `RP_SET_AT=S` applies `RP_SET`'s settings only from S seconds into the
-    // bout, to set a change beside the way before from the same moment.
+    // bout, to set a change beside the way before from the same moment; and
+    // `name=value@S` that one alone, the others holding from the start.
     let set_at = std::env::var("RP_SET_AT")
         .ok()
         .and_then(|seconds| seconds.parse::<f64>().ok());
-    if set_at.is_none() {
+    let mut later: Vec<(f64, String, String)> = Vec::new();
+    settings.retain(|(name, value)| match value.split_once('@') {
+        Some((value, at)) => {
+            let at = at.parse().expect("RP_SET takes name=value@seconds");
+            later.push((at, name.clone(), value.to_string()));
+            false
+        }
+        None => true,
+    });
+    if let Some(at) = set_at {
+        later.extend(
+            settings
+                .iter()
+                .map(|(name, value)| (at, name.clone(), value.clone())),
+        );
+    } else {
         for (name, value) in &settings {
             materials.set(name, value).expect("RP_SET names a setting");
         }
+        // The engine lays them over the body the AI learned on, whose own
+        // settings would win over the materials' otherwise.
+        if !settings.is_empty() {
+            rp::scenarios::use_settings(settings.clone());
+        }
     }
     let watch_bones = std::env::var("RP_BARE").is_ok();
+    // `RP_BARE_NEAR=PX`: also prints each bone out through whole skin by at
+    // least that much but less than counts: what comes near to failing the
+    // count.
+    let near_bones = std::env::var("RP_BARE_NEAR")
+        .ok()
+        .and_then(|value| value.parse::<f64>().ok());
     // Each bone showing now, and whether it came out beside torn skin.
     let mut wounded: Vec<bool> = Vec::new();
     let mut game = Game::with(seed, level, rules, materials);
@@ -284,7 +357,20 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
     let mut pressed_now = 0.0;
     let mut came_back: Option<f64> = None;
     let mut clock = 0.0;
-    let length = rules.rounds as f64 * (rules.round_seconds + rules.break_seconds) + 1.0;
+    // `RP_KEEP=S`: the seconds the players keep fighting once the bout is
+    // over; the counts over fighters knocked down may draw it out first.
+    let mut keep = std::env::var("RP_KEEP")
+        .ok()
+        .and_then(|seconds| seconds.parse::<f64>().ok());
+    let counts = if keep.is_some() { 30.0 } else { 0.0 };
+    let mut length =
+        rules.rounds as f64 * (rules.round_seconds + rules.break_seconds + counts) + 1.0;
+    let mut kept: Option<Kept> = None;
+    // `RP_FALLS=1`: each time a fighter went down, how long until it was up,
+    // and how it stood every two seconds of a long one.
+    let falls = std::env::var("RP_FALLS").is_ok();
+    let mut down_since: [Option<f64>; 2] = [None; 2];
+    let mut how: [Vec<String>; 2] = Default::default();
     // `RP_BARE_BONE=N` with `RP_BARE_TRACE=FROM-TO` (seconds on the bout's
     // clock) follows bone N and the flesh tied to it through each phase of
     // those steps (`rp::inspect::followed_phases`; `RP_BARE_MIN`, the least
@@ -293,6 +379,7 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
     let follow = std::env::var("RP_BARE_BONE")
         .ok()
         .and_then(|bone| bone.parse::<usize>().ok());
+    let follow_skin = std::env::var("RP_BARE_SKIN").is_ok();
     let window = std::env::var("RP_BARE_TRACE")
         .ok()
         .and_then(|value| {
@@ -310,6 +397,13 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
     // gave the engine on each step, as a gesture the game's capture mode
     // plays again step for step (`--gesture ... --replay`).
     let record = std::env::var("RP_GESTURE").is_ok();
+    // `RP_KEYS=1` prints, once the bout is over, the player's keys as a
+    // script the game's capture mode plays (`--script`), so that the fight is
+    // filmed as the player would see it: its card at the end and playing on
+    // after it (`RP_KEEP`) too, which the moves alone leave out.
+    let tell_keys = std::env::var("RP_KEYS").is_ok();
+    let mut keys: Vec<String> = Vec::new();
+    let mut unpressed = 0;
     let mut gesture: Vec<String> = Vec::new();
     let mut waited = 0;
     // `RP_TRACE_BOUT`'s landings: when each fighter's last punch key came, how
@@ -320,23 +414,97 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
     if cost.is_some() {
         game.world.time_phases(Some(clock_ms));
     }
-    while clock < length && game.outcome().is_none() {
-        if set_at.is_some_and(|at| clock < at && clock + dt >= at) {
-            for (name, value) in &settings {
+    while clock < length {
+        let mut pressed: Vec<String> = Vec::new();
+        if let Some((outcome, since)) = game.outcome() {
+            tally.outcome = Some(outcome);
+            let Some(seconds) = keep else {
+                break;
+            };
+            if since >= CARD_SECONDS {
+                keep = None;
+                game.keep_fighting();
+                pressed.push("keep".to_string());
+                game.take_feels();
+                length = clock + seconds;
+                kept = Some(Kept {
+                    from: clock,
+                    bones: tally.bone_through_skin,
+                    ..Kept::default()
+                });
+            }
+        }
+        for (at, name, value) in &later {
+            if clock < *at && clock + dt >= *at {
                 game.world
                     .set_setting(name, value)
                     .expect("RP_SET names a setting");
             }
         }
-        script.play(&mut game, dt);
+        if game.outcome().is_none() {
+            script.play(&mut game, dt);
+            pressed.extend(script.keys.iter().map(|key| key.to_string()));
+        }
+        if tell_keys {
+            if !pressed.is_empty() && unpressed > 0 {
+                keys.push(format!("wait={unpressed}"));
+                unpressed = 0;
+            }
+            keys.append(&mut pressed);
+            unpressed += 1;
+        }
         let followed = follow.filter(|_| window.contains(&(clock + dt)));
+        let mut skin = Vec::new();
         let flesh = followed.map_or(Vec::new(), |bone| {
+            if follow_skin {
+                skin = rp::inspect::follow_skin(&mut game.world, bone);
+                return Vec::new();
+            }
             rp::inspect::follow_bone(&mut game.world, bone)
         });
         let started = cost.as_ref().map(|_| clock_ms());
         let apart = game.apart();
         let moves = game.step();
         clock += dt;
+        if let Some(kept) = &mut kept {
+            for feel in game.take_feels() {
+                if let Feel::Down(fighter) = feel {
+                    kept.knockdowns[fighter] += 1;
+                }
+            }
+            for fighter in [LEFT, RIGHT] {
+                let tired = game.tiredness(fighter);
+                kept.most_tired[fighter] = kept.most_tired[fighter].max(tired);
+                kept.down_for[fighter] = if game.world.fighter_fallen(fighter) {
+                    kept.down_for[fighter] + dt
+                } else {
+                    0.0
+                };
+                kept.longest_down[fighter] = kept.longest_down[fighter].max(kept.down_for[fighter]);
+            }
+        }
+        for fighter in [LEFT, RIGHT].into_iter().filter(|_| falls) {
+            let name = if fighter == LEFT { "P" } else { "O" };
+            let fallen = game.world.fighter_fallen(fighter);
+            match (down_since[fighter], fallen) {
+                (None, true) => down_since[fighter] = Some(clock),
+                (Some(since), true) if how[fighter].len() < ((clock - since) / 2.0) as usize => {
+                    how[fighter].push(posture(&game, fighter));
+                }
+                (Some(since), false) => {
+                    println!(
+                        "fall {} {} seed {seed}: {name} down {:.1} s from {since:.1} s, {} {}",
+                        level.name(),
+                        format!("{player:?}").to_lowercase(),
+                        clock - since,
+                        stage_name(&game.bout),
+                        std::mem::take(&mut how[fighter]).join(" | "),
+                    );
+                    down_since[fighter] = None;
+                }
+                _ => {}
+            }
+        }
         for &(fighter, made) in &moves {
             if matches!(made, rp::Move::Jab | rp::Move::Cross) {
                 keyed[fighter] = (clock, apart, made == rp::Move::Cross);
@@ -358,7 +526,11 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
             waited += 1;
         }
         if let Some(bone) = followed {
-            print_followed(&game, level, player, seed, clock, bone, &flesh);
+            if follow_skin {
+                print_followed_skin(&game, seed, clock, bone, &skin);
+            } else {
+                print_followed(&game, level, player, seed, clock, bone, &flesh);
+            }
             game.world.trace(&[]);
         }
         for fighter in [LEFT, RIGHT] {
@@ -387,7 +559,7 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
             tally.tiredness[fighter] = game.tiredness(fighter);
             tally.most_tired[fighter] = tally.most_tired[fighter].max(tally.tiredness[fighter]);
         }
-        if game.apart() <= game.distances().reach {
+        if game.apart() <= game.fighters().reach {
             tally.in_reach += dt;
         }
         let on_their_feet = [LEFT, RIGHT]
@@ -407,12 +579,29 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
             let mut through_skin = [false; 2];
             for bare in rp::inspect::bare_bones(&game.world) {
                 let Some(shown) = rp::inspect::shown(&game.world, &bare) else {
+                    if near_bones.is_some_and(|least| bare.out >= least)
+                        && !wounded[bare.bone]
+                        && !rp::bone_in_a_wound(&game.world, &bones[bare.bone], bare.farthest)
+                    {
+                        print_near(&game, level, player, seed, clock, &bare);
+                    }
                     continue;
                 };
                 showing[bare.bone] = true;
+                // By the world's sides it is told from a wound as elsewhere.
+                let shown = match shown {
+                    rp::inspect::Shown::AtSides
+                        if rp::bone_in_a_wound(&game.world, &bones[bare.bone], bare.farthest) =>
+                    {
+                        rp::inspect::Shown::InWound
+                    }
+                    shown => shown,
+                };
                 match shown {
                     rp::inspect::Shown::InWound => wounded[bare.bone] = true,
-                    rp::inspect::Shown::Whole if !wounded[bare.bone] => {
+                    rp::inspect::Shown::Whole | rp::inspect::Shown::AtSides
+                        if !wounded[bare.bone] =>
+                    {
                         let body = bones[bare.bone].body as usize;
                         if let Some(fighter) = through_skin.get_mut(body) {
                             *fighter = true;
@@ -456,9 +645,10 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
                 tally.joints_folded[fighter] += u32::from(folded[fighter]);
             }
         }
-        // `RP_TRACE_BOUT=1`: twice a second, how far apart the fighters
-        // stand, where each stands across the ring, how tired each is, and
-        // what the opponent is doing; and each punch that landed (below).
+        // `RP_TRACE_BOUT=1`: twice a second, where the bout stands, how far
+        // apart the fighters stand, where each stands across the ring, how
+        // tired each is, and what the opponent is doing; and each punch that
+        // landed (below). `tools/rounds.py` sums it up round by round.
         if std::env::var("RP_TRACE_BOUT").is_ok()
             && ((clock / dt).round() as u64).is_multiple_of(30)
         {
@@ -469,7 +659,8 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
                     / rp::world_frame().height
             };
             println!(
-                "{clock:5.1}s apart {:.2} (P {:+.2}, O {:+.2}) tired P {:.2} O {:.2}; opponent {}{}{}{}",
+                "{clock:5.1}s {}: apart {:.2} (P {:+.2}, O {:+.2}) tired P {:.3} O {:.3}; opponent {}{}{}{}",
+                stage_name(&game.bout),
                 game.apart(),
                 stands(LEFT),
                 stands(RIGHT),
@@ -539,12 +730,50 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
             }
         }
     }
-    tally.outcome = game.outcome().map(|(outcome, _)| outcome);
+    for fighter in [LEFT, RIGHT] {
+        if let Some(since) = down_since[fighter] {
+            println!(
+                "fall {} {} seed {seed}: {} still down after {:.1} s from {since:.1} s, {} {}",
+                level.name(),
+                format!("{player:?}").to_lowercase(),
+                if fighter == LEFT { "P" } else { "O" },
+                clock - since,
+                stage_name(&game.bout),
+                how[fighter].join(" | "),
+            );
+        }
+    }
+    tally.outcome = tally
+        .outcome
+        .or_else(|| game.outcome().map(|(outcome, _)| outcome));
+    if let Some(kept) = kept {
+        println!(
+            "kept fighting, {} {} seed {seed}: {:.0} s from {:.1} s on, clean punches {:?}, knocked down {:?}, longest down {:.1?} s, most tired {:?}, steps bone showed through whole skin {:?}",
+            level.name(),
+            format!("{player:?}").to_lowercase(),
+            clock - kept.from,
+            kept.from,
+            game.bout.clean(),
+            kept.knockdowns,
+            kept.longest_down,
+            kept.most_tired,
+            [LEFT, RIGHT].map(|fighter| tally.bone_through_skin[fighter] - kept.bones[fighter]),
+        );
+    }
     for joint in game.world.bone_joints() {
         let body = game.world.bones()[joint.a].body as usize;
         if body < 2 && !joint.fracture_link && (joint.broken || joint.subluxated) {
             tally.joints_out[body] += 1;
         }
+    }
+    if tell_keys {
+        keys.push(format!("wait={unpressed}"));
+        println!(
+            "keys of {} {} seed {seed}: {}",
+            level.name(),
+            format!("{player:?}").to_lowercase(),
+            keys.join(":")
+        );
     }
     if record {
         gesture.push(format!("wait={waited}"));
@@ -567,6 +796,20 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
         }
     }
     tally
+}
+
+/// The seconds the players kept fighting once a bout was over (`RP_KEEP`):
+/// when they began on the bout's clock, the steps bone had shown through
+/// whole skin until then, how often each fighter was knocked down, the
+/// longest it was down at a time, and the most of its arms' strength it lost.
+#[derive(Clone, Copy, Debug, Default)]
+struct Kept {
+    from: f64,
+    bones: [u32; 2],
+    knockdowns: [u32; 2],
+    down_for: [f64; 2],
+    longest_down: [f64; 2],
+    most_tired: [f64; 2],
 }
 
 /// Milliseconds since the trial first read the clock, for timing steps and
@@ -620,12 +863,7 @@ impl Cost {
             return;
         }
         let world = &game.world;
-        let stage = match game.bout.stage() {
-            bout::Stage::Round(round) if game.bout.count().is_some() => format!("count r{round}"),
-            bout::Stage::Round(round) => format!("round {round}"),
-            bout::Stage::Break(round) => format!("rest {round}"),
-            bout::Stage::Over(_) => "over".to_string(),
-        };
+        let stage = stage_name(&game.bout);
         let torn = world
             .springs()
             .iter()
@@ -684,6 +922,56 @@ impl Cost {
     }
 }
 
+/// How `fighter` stands or lies: how high its hips are over the floor and
+/// how far its trunk leans from upright, how far apart its feet stand, how
+/// high its lowest part but its shins and feet is, all in body heights, and
+/// how far off the other fighter stands.
+fn posture(game: &Game, fighter: usize) -> String {
+    let world = &game.world;
+    let height = rp::world_frame().height;
+    let part = |part: rp::BonePart| {
+        world
+            .bones()
+            .iter()
+            .filter(|bone| bone.body as usize == fighter && bone.part == part)
+            .collect::<Vec<_>>()
+    };
+    let up = |y: f64| (world.floor_y() - y) / height;
+    let (Some(pelvis), Some(skull)) = (
+        part(rp::BonePart::Pelvis).first().copied(),
+        part(rp::BonePart::Skull).first().copied(),
+    ) else {
+        return "in pieces".to_string();
+    };
+    let hips = pelvis.b;
+    let feet: Vec<f64> = part(rp::BonePart::Foot)
+        .iter()
+        .map(|foot| foot.a.x)
+        .collect();
+    let apart = feet.iter().copied().fold(f64::MIN, f64::max)
+        - feet.iter().copied().fold(f64::MAX, f64::min);
+    let lean = (skull.a.x - hips.x).atan2(hips.y - skull.a.y);
+    format!(
+        "hips {:.2} up, trunk leaning {:+.2} rad, feet {:.2} apart, lowest part {:.2} up, {:.2} from the other",
+        up(hips.y),
+        lean,
+        apart / height,
+        world.fighter_low_point(fighter).map_or(f64::NAN, up),
+        game.apart(),
+    )
+}
+
+/// Where `bout` stands, in a word or two, as the trial prints it.
+fn stage_name(bout: &bout::Bout) -> String {
+    match bout.stage() {
+        bout::Stage::Round(round) if bout.count().is_some() => format!("count r{round}"),
+        bout::Stage::Round(round) => format!("round {round}"),
+        bout::Stage::Break(round) => format!("rest {round}"),
+        bout::Stage::Over(_) => "over".to_string(),
+        bout::Stage::Free => "free".to_string(),
+    }
+}
+
 /// A move as a gesture writes it, the second fighter's with a 2 after its
 /// word: `jab`, `cross2`, `step=in`, `block2=on` (`capture.rs`).
 fn move_word(fighter: usize, made: rp::Move) -> String {
@@ -699,6 +987,81 @@ fn move_word(fighter: usize, made: rp::Move) -> String {
         rp::Move::Block(held) => format!("block{who}={}", on(held)),
         rp::Move::Shoved(newton_seconds) => format!("shove{who}={newton_seconds}"),
     }
+}
+
+/// Prints what each phase of the last step did to the skin over bone `bone`
+/// where it shows farthest out, or lies nearest out (`RP_BARE_SKIN`), or at
+/// the place `RP_BARE_PLACE=ALONG,ACROSS` names, as shares of the bone's
+/// length (`rp::inspect::followed_skin`).
+fn print_followed_skin(game: &Game, seed: u64, clock: f64, bone: usize, skin: &[[usize; 2]]) {
+    let least = std::env::var("RP_BARE_MIN")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0.2);
+    let each_run = std::env::var("RP_BARE_RUNS").is_ok();
+    let place = std::env::var("RP_BARE_PLACE").ok().and_then(|value| {
+        let (along, across) = value.split_once(',')?;
+        Some((along.trim().parse().ok()?, across.trim().parse().ok()?))
+    });
+    let lines = rp::inspect::followed_skin(&game.world, bone, skin, place, least, each_run);
+    for (index, line) in lines.iter().enumerate() {
+        if index == 0 {
+            println!("seed {seed}: {clock:6.2}s {line}");
+            for fighter in [LEFT, RIGHT] {
+                println!(
+                    "    {}: {:?}",
+                    if fighter == LEFT {
+                        "player"
+                    } else {
+                        "opponent"
+                    },
+                    game.world.fighter_doing(fighter).unwrap_or_default().punch
+                );
+            }
+        } else {
+            println!("    {line}");
+        }
+    }
+}
+
+/// Prints a bone nearly showing through whole skin (`RP_BARE_NEAR`): which,
+/// how far out and where, whose, and what punch each fighter was throwing, on
+/// one line for a script to count.
+fn print_near(
+    game: &Game,
+    level: Level,
+    player: Player,
+    seed: u64,
+    clock: f64,
+    bare: &rp::inspect::BareBone,
+) {
+    let bone = game.world.bones()[bare.bone];
+    let punch = |fighter: usize| {
+        let doing = game.world.fighter_doing(fighter).unwrap_or_default();
+        doing.punch.map_or(String::from("none"), |punch| {
+            let state = match (punch.landed, punch.going_out) {
+                (true, _) => "landed",
+                (false, true) => "out",
+                (false, false) => "back",
+            };
+            format!("{:?}/{state}/{:.3}", punch.kind, punch.age).to_lowercase()
+        })
+    };
+    println!(
+        "nearly {} {} {seed} {clock:.2} fighter {} bone {} {} {:.2} px, player {}, opponent {}, down {} {}, at ({:.0}, {:.0})",
+        level.name(),
+        format!("{player:?}").to_lowercase(),
+        bone.body,
+        bare.bone,
+        format!("{:?}", bone.part).to_lowercase(),
+        bare.out,
+        punch(LEFT),
+        punch(RIGHT),
+        game.world.fighter_fallen(LEFT),
+        game.world.fighter_fallen(RIGHT),
+        bare.farthest.x,
+        bare.farthest.y,
+    );
 }
 
 /// Prints what each phase of the last step did to bone `bone` and the
@@ -1022,10 +1385,12 @@ masher: {masher:?}"
         let only_player = std::env::var("RP_PLAYER").ok();
         let mut jobs = Vec::new();
         for level in Level::ALL {
-            if only_level
-                .as_deref()
-                .is_some_and(|name| name != level.name())
-            {
+            // The dummy, no bout at all, only when it is asked for.
+            let wanted = match only_level.as_deref() {
+                Some(name) => name == level.name(),
+                None => level != Level::Dummy,
+            };
+            if !wanted {
                 continue;
             }
             for player in Player::ALL {

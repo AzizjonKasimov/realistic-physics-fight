@@ -95,6 +95,10 @@ pub enum Button {
     /// The computer opponent's level: a press starts a fight against the
     /// next level.
     Level,
+    /// The two buttons of the card that ends a fight: the next fight, and
+    /// more of this one.
+    Again,
+    KeepFighting,
 }
 
 /// The keys for each fighter's pressed moves, in [`Act::ALL`]'s order, the
@@ -131,9 +135,12 @@ pub struct Intents {
     pub walks: [[bool; 2]; 2],
     pub pause: bool,
     pub restart: bool,
-    /// A controller's bottom face button: the next fight, once this one is
-    /// over.
+    /// The next fight, once this one is over: the card's button for it, or a
+    /// controller's bottom face button.
     pub again: bool,
+    /// More of this fight, once it is over: the card's button for it, its
+    /// key, or a controller's right face button.
+    pub keep: bool,
     pub mute: bool,
     pub sandbox: bool,
     /// A fight against the opponent's next level.
@@ -293,7 +300,9 @@ pub fn intents_from<P: Fn(KeyCode) -> bool, D: Fn(KeyCode) -> bool>(
         || (keys.pressed)(KeyCode::P)
         || pads.pause;
     intents.restart = pressed.contains(&Button::Restart) || (keys.pressed)(KeyCode::R);
-    intents.again = pads.again;
+    intents.again = pressed.contains(&Button::Again) || pads.again;
+    intents.keep =
+        pressed.contains(&Button::KeepFighting) || (keys.pressed)(KeyCode::F) || pads.keep;
     intents.mute = pressed.contains(&Button::Sound) || (keys.pressed)(KeyCode::M);
     intents.sandbox = pressed.contains(&Button::Sandbox) || (keys.pressed)(KeyCode::Escape);
     intents.level = pressed.contains(&Button::Level);
@@ -467,6 +476,32 @@ mod tests {
         assert_eq!(let_go.walks, [[false; 2]; 2]);
     }
 
+    /// Once a fight is over, the card's two buttons ask for the next fight
+    /// and for more of this one, once a press, as F and a controller's right
+    /// face button ask for more; none of them moves a fighter.
+    #[test]
+    fn the_cards_two_buttons_ask_for_the_next_fight_or_more_of_this_one() {
+        let asks = |intents: &Intents| (intents.again, intents.keep);
+        let pressed = |button: Button| intents_from(&[button], &[button], &keys(&[], &[]));
+        assert_eq!(asks(&pressed(Button::Again)), (true, false));
+        assert_eq!(asks(&pressed(Button::KeepFighting)), (false, true));
+        let held = intents_from(&[Button::KeepFighting], &[], &keys(&[], &[]));
+        assert_eq!(asks(&held), (false, false), "held, it asked again");
+        let key = intents_from(&[], &[], &keys(&[KeyCode::F], &[KeyCode::F]));
+        assert_eq!(asks(&key), (false, true));
+        let mut seen = Pads::default();
+        from_pads(&mut seen, &[pad(0, PadKind::Xbox, &[], STILL)]);
+        let right = from_pads(
+            &mut seen,
+            &[pad(0, PadKind::Xbox, &[standard::RIGHT], STILL)],
+        );
+        assert_eq!(asks(&right), (false, true));
+        for intents in [key, right] {
+            assert_eq!(asked(&intents, 0), (vec![], vec![]));
+            assert_eq!(asked(&intents, 1), (vec![], vec![]));
+        }
+    }
+
     /// The game's own keys pause, restart, mute, and go back.
     #[test]
     fn the_game_keys_do_what_they_say() {
@@ -594,7 +629,7 @@ mod tests {
             &mut seen,
             &[pad(0, PadKind::Other, &[standard::BOTTOM], STILL)],
         );
-        assert!(bottom.again && !bottom.pause);
+        assert!(bottom.again && !bottom.keep && !bottom.pause);
         assert_eq!(asked(&bottom, 0), (vec![], vec![]));
     }
 

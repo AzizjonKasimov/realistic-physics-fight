@@ -26,7 +26,7 @@ mod page;
 #[cfg(test)]
 mod trial;
 
-use controls::{Act, Controls, Hold, Intents};
+use controls::{Act, Button, Controls, Hold, Intents};
 use game::{Game, LEFT, RIGHT};
 use hud::{Layout, Prompts};
 use page::Moment;
@@ -108,6 +108,9 @@ async fn run() {
         if game.ai_moves() {
             layout = layout.without_holds();
         }
+        if game.outcome().is_some() {
+            layout = layout.with_choices();
+        }
         // A phone's own block, duck, and lean back too (`pads.rs`).
         controls.pads.phone_holds_left_out = game.ai_moves();
         if shown.as_ref() != Some(&layout) {
@@ -124,8 +127,7 @@ async fn run() {
             }
         }
         game.set_phones(names);
-        let again = intents.again && game.outcome().is_some();
-        if intents.clicked || again {
+        if intents.clicked || chosen(&game, &intents).is_some() {
             sound.click();
         }
         if intents.controller {
@@ -169,12 +171,28 @@ fn rumble(game: &mut Game, controls: &Controls) {
     }
 }
 
+/// Which of the two choices of the card that ends a fight the players made
+/// this frame, if either: the next fight, or more of this one. A free fight
+/// has no end and no such card, and a controller no button for restarting,
+/// so while one is paused its button for the next fight starts it too.
+fn chosen(game: &Game, intents: &Intents) -> Option<Button> {
+    let over = game.outcome().is_some();
+    if intents.again && (over || (game.bout.free() && !game.running)) {
+        Some(Button::Again)
+    } else if intents.keep && over {
+        Some(Button::KeepFighting)
+    } else {
+        None
+    }
+}
+
 /// Does what the players asked for this frame.
 fn apply(game: &mut Game, intents: &Intents) {
-    // A controller's bottom face button starts the next fight once one is
-    // over.
-    if intents.restart || (intents.again && game.outcome().is_some()) {
-        game.restart();
+    match chosen(game, intents) {
+        Some(Button::KeepFighting) => game.keep_fighting(),
+        Some(_) => game.restart(),
+        None if intents.restart => game.restart(),
+        None => {}
     }
     if intents.level {
         game.restart_at(game.level().next());

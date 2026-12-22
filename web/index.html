@@ -129,7 +129,7 @@
     background: rgba(255, 188, 66, 0.12);
   }
   .level input:focus-visible + span { outline: 2px solid var(--text); outline-offset: 2px; }
-  .moves-note { margin: 6px 0 0; font-size: 0.85em; opacity: 0.8; }
+  .choice-note { margin: 6px 0 0; font-size: 0.85em; opacity: 0.8; }
   /* Other ways to play, in two quiet lines under Start: a game controller,
      whose line turns into who plays which fighter once one is connected,
      and phones as controllers. */
@@ -300,7 +300,9 @@
         <label><input type="radio" name="level" value="0"><span>Easy</span></label>
         <label><input type="radio" name="level" value="1" checked><span>Normal</span></label>
         <label><input type="radio" name="level" value="2"><span>Hard</span></label>
+        <label><input type="radio" name="level" value="3"><span>Dummy</span></label>
       </div>
+      <p class="choice-note" id="level-note" hidden>It only stands there and never fights back. No rounds, and your arms never tire.</p>
     </fieldset>
     <fieldset class="level">
       <legend>Moves</legend>
@@ -308,7 +310,7 @@
         <label><input type="radio" name="moves" value="0" checked><span>Classic</span></label>
         <label><input type="radio" name="moves" value="1"><span>AI (new)</span></label>
       </div>
-      <p class="moves-note" id="moves-note" hidden>An AI works the fighters' muscles: it keeps their balance, punches, and gets up by itself. For now it only steps, jabs and crosses.</p>
+      <p class="choice-note" id="moves-note" hidden>An AI works the fighters' muscles: it keeps their balance, punches, and gets up by itself. For now it only steps, jabs and crosses.</p>
     </fieldset>
     <button id="start" type="button">Start the fight</button>
     <!-- Filled in once a game controller is connected: which fighter each
@@ -343,6 +345,7 @@
       <dt>Arrows , . /</dt><dt class="pad" data-pad="switch"></dt><dd>A friend plays the right fighter: the arrows step, lean back, and duck; comma, full stop, and slash jab, cross, and block. <span class="with-pad">A second controller plays it too, and <b data-pad-name="select">CREATE</b> moves a controller to the other fighter. </span>Left alone, the computer opponent fights it</dd>
       <dt>Space</dt><dt class="pad" data-pad="pause"></dt><dd>Pause</dd>
       <dt>R</dt><dt class="pad" data-pad="again"></dt><dd>Start afresh<span class="with-pad">; on a controller, the next fight once one is over</span></dd>
+      <dt>F</dt><dt class="pad" data-pad="keep"></dt><dd>Keep fighting, once the fight is over</dd>
       <dt>M</dt><dt class="pad"></dt><dd>Sound on or off</dd>
       <dt>Level</dt><dt class="pad"></dt><dd>The button at the top starts a new fight against the next level of opponent</dd>
       <dt>Touch</dt><dt class="pad"></dt><dd>Your moves are buttons: steps, lean back, and duck at the bottom left, jab, cross, and block at the bottom right</dd>
@@ -358,6 +361,7 @@
           <li>A fighter knocked down gets up on its own while the referee counts: up by ten, the fight goes on after the count of eight; still down at ten is a knockout, and three knockdowns end the fight.</li>
           <li>Otherwise the fighter who landed more clean punches wins: on the head or the body rather than the arms, and landing hard.</li>
           <li>Punching tires your arms: the bar under your name shows what they have left, tired arms punch too slow to count, and resting brings the strength back.</li>
+          <li>Once the fight is over you can keep fighting: no clock, no count, and arms that never tire. A fight against the dummy is like that from the start.</li>
           <li>Punching opens your guard until the punch is back.</li>
           <li>The opponent sees what you do a moment late, as a person would, and makes mistakes.</li>
         </ul>
@@ -456,23 +460,26 @@
     }
 
     // The opponent's level chosen on this card, remembered on this device:
-    // 0 easy, 1 normal, 2 hard.
+    // 0 easy, 1 normal, 2 hard, 3 the dummy, which only stands there.
     const levelInputs = Array.from(document.querySelectorAll('input[name="level"]'));
+    const levelNote = document.getElementById("level-note");
     let level = 1;
     try {
       // Nothing saved reads as null, which Number() would turn into 0, easy.
       const stored = localStorage.getItem("fight-level");
       const saved = stored === null ? NaN : Number(stored);
-      if (saved === 0 || saved === 1 || saved === 2) {
+      if (saved === 0 || saved === 1 || saved === 2 || saved === 3) {
         level = saved;
       }
     } catch (error) {
       // Storage can be blocked; the card then starts at normal.
     }
+    levelNote.hidden = level !== 3;
     levelInputs.forEach(function (input) {
       input.checked = Number(input.value) === level;
       input.addEventListener("change", function () {
         level = Number(input.value);
+        levelNote.hidden = level !== 3;
         try {
           localStorage.setItem("fight-level", String(level));
         } catch (error) {
@@ -1081,7 +1088,8 @@
           block: pill(names.block[0]) + pill(names.block[1]),
           switch: pill(names.select),
           pause: pill(names.start),
-          again: face(first.kind, "bottom")
+          again: face(first.kind, "bottom"),
+          keep: face(first.kind, "right")
         };
         card.querySelectorAll(".controls .pad[data-pad]").forEach(function (cell) {
           cell.innerHTML = cells[cell.dataset.pad] || "";

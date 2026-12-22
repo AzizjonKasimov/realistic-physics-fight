@@ -22,6 +22,10 @@
 //! engine's to say (`rp::World::landed_punches`), and whether a fighter is
 //! down (`rp::World::fighter_fallen`): the engine's fighters get up on their
 //! own.
+//!
+//! A fight may also be free (`Stage::Free`): no clock, no count, and no
+//! winner. The players who keep fighting once a bout is over fight so, and a
+//! player does against a dummy from the start.
 
 use realistic_physics as rp;
 
@@ -104,6 +108,8 @@ pub enum Stage {
     Break(u32),
     /// Over, and how it ended.
     Over(Outcome),
+    /// A free fight, with no rounds, no count, and no end.
+    Free,
 }
 
 /// How a bout ended.
@@ -194,6 +200,25 @@ impl Bout {
         self.stage
     }
 
+    /// Goes on as a free fight, with no clock, no count, and no winner, the
+    /// clean punches counted afresh.
+    pub fn go_free(&mut self) {
+        *self = Bout {
+            counting: self.counting,
+            stage: Stage::Free,
+            clock: 0.0,
+            // A fighter still lying where the bout left it does not go down
+            // again as the free fight begins.
+            was_down: [true; 2],
+            ..Bout::new(self.rules)
+        };
+    }
+
+    /// Whether it is a free fight.
+    pub fn free(&self) -> bool {
+        self.stage == Stage::Free
+    }
+
     /// How it ended, and how many seconds ago, once it has.
     pub fn outcome(&self) -> Option<(Outcome, f64)> {
         match self.stage {
@@ -216,14 +241,15 @@ impl Bout {
     pub fn round(&self) -> u32 {
         match self.stage {
             Stage::Round(round) | Stage::Break(round) => round,
-            Stage::Over(_) => self.clean.len() as u32,
+            Stage::Over(_) | Stage::Free => self.clean.len() as u32,
         }
     }
 
-    /// Seconds left in the round or the rest under way; none once over.
+    /// Seconds left in the round or the rest under way; none once over, and
+    /// none in a free fight.
     pub fn seconds_left(&self) -> Option<f64> {
         match self.stage {
-            Stage::Over(_) => None,
+            Stage::Over(_) | Stage::Free => None,
             _ => Some(self.clock.max(0.0)),
         }
     }
@@ -252,8 +278,10 @@ impl Bout {
     }
 
     /// Lets `dt` seconds of the bout pass, the punches `landed` this step
-    /// counted while a round is under way, each fighter `down` or not as the
-    /// engine has it: what the bell or the referee marks, if anything.
+    /// counted while a round or a free fight is under way, each fighter `down`
+    /// or not as the engine has it: what the bell or the referee marks, if
+    /// anything. In a free fight a knockdown is marked, and nobody counts
+    /// over it.
     pub fn tick(&mut self, dt: f64, landed: &[rp::LandedPunch], down: [bool; 2]) -> Option<Bell> {
         if let Stage::Over(_) = self.stage {
             self.clock += dt;
@@ -269,7 +297,9 @@ impl Bout {
             if !counts_at(punch, self.counting) {
                 continue;
             }
-            if let (Stage::Round(_), Some(tally)) = (self.stage, self.clean.last_mut()) {
+            if let (Stage::Round(_) | Stage::Free, Some(tally)) =
+                (self.stage, self.clean.last_mut())
+            {
                 if let Some(count) = tally.get_mut(punch.by) {
                     *count += 1;
                 }
@@ -282,6 +312,9 @@ impl Bout {
         let mut bell = None;
         if let (None, Some(fighter)) = (self.count, went_down) {
             let punched = self.hit[fighter].is_some_and(|since| since <= KNOCKED_DOWN_SECONDS);
+            if punched && self.free() {
+                return Some(Bell::Knockdown(fighter));
+            }
             if punched {
                 self.knockdowns[fighter] += 1;
                 if self.knockdowns[fighter] >= KNOCKDOWNS_STOP_IT {
@@ -571,6 +604,33 @@ mod tests {
             bout.outcome().map(|(outcome, _)| outcome),
             Some(Outcome::Stopped { down: 1, round: 1 })
         );
+    }
+
+    /// A free fight has no clock, no count, and no end: its punches are
+    /// counted from nothing, a knockdown is marked and nothing more, however
+    /// many there are and however long a fighter lies, and one that lay
+    /// there as it began was not knocked down again.
+    #[test]
+    fn a_free_fight_has_no_count_and_no_end() {
+        let mut bout = Bout::new(Rules::default());
+        for _ in 0..3 {
+            play_down(&mut bout, 2.0, Some(1), [false, true]);
+            play_down(&mut bout, 7.0, None, [false; 2]);
+        }
+        assert!(bout.outcome().is_some(), "three knockdowns end a bout");
+        bout.go_free();
+        assert!(bout.free() && bout.outcome().is_none());
+        assert_eq!((bout.clean(), bout.seconds_left()), ([0, 0], None));
+        assert_eq!(play_down(&mut bout, 1.0, None, [false, true]), []);
+        for _ in 0..5 {
+            play_down(&mut bout, 1.0, None, [false; 2]);
+            let bells = play_down(&mut bout, 20.0, Some(1), [false, true]);
+            assert_eq!(bells, [(0.0, Bell::Knockdown(1))]);
+            assert_eq!(bout.count(), None);
+        }
+        assert_eq!(play_down(&mut bout, 600.0, None, [false; 2]), []);
+        assert!(bout.free());
+        assert_eq!(bout.clean(), [5, 0]);
     }
 
     /// The bell saves no one: a round that runs out during a count ends once

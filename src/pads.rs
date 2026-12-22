@@ -9,11 +9,11 @@
 //! the left face button (square, X) and the top one (triangle, Y) do too
 //! (the user's choice, 2026-11-17, after playing: the triggers are the two
 //! fists); either shoulder button (R1 or L1, RB or LB) blocks while held.
-//! The start button (OPTIONS, MENU) pauses, the bottom face button (cross,
-//! A) fights again once a fight is over, and the select button (CREATE,
-//! VIEW) moves the controller to the other fighter. The first controller
-//! plays the left fighter and a second the right; the keyboard keeps both
-//! of its halves.
+//! The start button (OPTIONS, MENU) pauses. Once a fight is over the bottom
+//! face button (cross, A) fights again and the right one (circle, B) keeps
+//! fighting. The select button (CREATE, VIEW) moves the controller to the
+//! other fighter. The first controller plays the left fighter and a second
+//! the right; the keyboard keeps both of its halves.
 //!
 //! A phone that joined from the page's QR code (`web/phones.js`) comes in
 //! as a controller too, with the fighter the page gave it: it plays that
@@ -132,10 +132,10 @@ impl PadKind {
 /// The buttons as the browser's standard layout numbers them (the W3C
 /// Gamepad API's "standard" mapping), which every kind is read into.
 pub mod standard {
-    /// The face buttons by where they sit: cross or A at the bottom, square
-    /// or X at the left, triangle or Y at the top. The right one (1: circle
-    /// or B) plays nothing.
+    /// The face buttons by where they sit: cross or A at the bottom, circle
+    /// or B at the right, square or X at the left, triangle or Y at the top.
     pub const BOTTOM: u32 = 0;
+    pub const RIGHT: u32 = 1;
     pub const LEFT: u32 = 2;
     pub const TOP: u32 = 3;
     /// The shoulder buttons and the triggers.
@@ -298,6 +298,8 @@ pub struct PadIntents {
     pub pause: bool,
     /// The bottom face button was pressed: once a fight is over, the next.
     pub again: bool,
+    /// The right face button was pressed: once a fight is over, more of it.
+    pub keep: bool,
     /// The kind of controller that pressed something for each fighter this
     /// frame, if one did.
     pub used: [Option<PadKind>; 2],
@@ -388,6 +390,7 @@ impl Pads {
             intents.walks[fighter][1] |= away;
             intents.pause |= pressed(standard::START);
             intents.again |= pressed(standard::BOTTOM);
+            intents.keep |= pressed(standard::RIGHT);
             let newly = buttons & !seen.buttons != 0
                 || (ways.left && !seen.ways.left)
                 || (ways.right && !seen.ways.right)

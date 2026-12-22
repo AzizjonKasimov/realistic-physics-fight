@@ -37,6 +37,10 @@
 //! punch, and cannot cover up while its own punch is out. Its three levels
 //! differ in how late it sees, how often it notices, and how often it
 //! picks well, so it can be beaten.
+//!
+//! A fourth level is no opponent at all: the dummy only stands there, for a
+//! player who wants to punch as much as they like (the user's wish,
+//! 2026-12-22). It gets up when it is knocked down, and does nothing else.
 
 use std::collections::VecDeque;
 
@@ -50,10 +54,16 @@ pub enum Level {
     Easy,
     Normal,
     Hard,
+    /// It only stands there and never fights back.
+    Dummy,
 }
 
 impl Level {
-    pub const ALL: [Level; 3] = [Level::Easy, Level::Normal, Level::Hard];
+    /// Every level, in the order the page numbers them.
+    pub const ALL: [Level; 4] = [Level::Easy, Level::Normal, Level::Hard, Level::Dummy];
+    /// The levels that fight back.
+    #[cfg(test)]
+    pub const FIGHTING: [Level; 3] = [Level::Easy, Level::Normal, Level::Hard];
 
     /// The name the page and the screen show it by.
     pub fn name(self) -> &'static str {
@@ -61,6 +71,7 @@ impl Level {
             Level::Easy => "easy",
             Level::Normal => "normal",
             Level::Hard => "hard",
+            Level::Dummy => "dummy",
         }
     }
 
@@ -70,7 +81,8 @@ impl Level {
         match self {
             Level::Easy => Level::Normal,
             Level::Normal => Level::Hard,
-            Level::Hard => Level::Easy,
+            Level::Hard => Level::Dummy,
+            Level::Dummy => Level::Easy,
         }
     }
 
@@ -80,10 +92,11 @@ impl Level {
         Level::ALL.get(index).copied()
     }
 
-    /// How a fighter of this level fights.
+    /// How a fighter of this level fights. The dummy never does
+    /// (`Opponent::tick`), so its own are never used.
     fn traits(self) -> Traits {
         match self {
-            Level::Easy => Traits {
+            Level::Easy | Level::Dummy => Traits {
                 reaction: (0.30, 0.45),
                 notice: 0.55,
                 read_step: 0.45,
@@ -162,34 +175,45 @@ struct Traits {
     press: f64,
 }
 
-/// The distances the fighters fight at, in body heights between their hips.
+/// What the opponent knows of the fighters' bodies, by who moves them: the
+/// distances they fight at, in body heights between their hips, and how
+/// their arms tire.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Distances {
+pub struct Fighters {
     /// Farther apart than this, punches fall short.
     pub reach: f64,
     /// Nearer than this it has little room, and makes room more often.
     pub close: f64,
+    /// How much of its arms' strength the other fighter has lost, as its bar
+    /// shows, from which on the opponent goes after it.
+    pub tired: f64,
 }
 
 /// The hand-written fighters': punches reach one step in from where the
 /// fighters start (0.78).
-pub const BY_HAND: Distances = Distances {
+pub const BY_HAND: Fighters = Fighters {
     reach: 0.70,
     close: 0.56,
+    tired: 0.15,
 };
 /// Those of the fighters the engine's movement AI moves, whose punches reach
 /// less far: from 0.60 on hardly one in five landed, and by the hand-written
 /// fighters' distances most of its punches fell short of a fighter who stood
-/// still (2026-12-21).
-pub const BY_AI: Distances = Distances {
+/// still (2026-12-21). Their arms tire half as fast (the engine's
+/// `training::as_the_ais_learned`), so half the loss tells of as many
+/// punches: by the hand-written fighters' share it waited twice as long for
+/// a fighter punching without a stop to tire, and its own hard punches on
+/// one fell by a third (2026-12-22).
+pub const BY_AI: Fighters = Fighters {
     reach: 0.60,
     close: 0.48,
+    tired: 0.075,
 };
 /// Nearer than this the two stand chest to chest, and it backs out at once,
 /// within `CROWDED_SECONDS` on average: hand-written fighters never step so
 /// near (the engine's `mover::NEAREST_STAND`, 0.50), but nothing holds those
 /// the engine's movement AI moves to any distance, and with the rule for
-/// `Distances::close` alone they stood pressed together 42% of the time (2026-12-21).
+/// `Fighters::close` alone they stood pressed together 42% of the time (2026-12-21).
 pub const CROWDED: f64 = 0.42;
 const CROWDED_SECONDS: f64 = 0.25;
 
@@ -227,9 +251,6 @@ const CROUCH_PATIENCE_SECONDS: f64 = 0.4;
 /// minute; Davis et al. 2015).
 const FLURRY_SECONDS: f64 = 2.0;
 const FLURRY_PUNCHES: usize = 4;
-/// How much of its arms' strength the other fighter has lost, as its bar
-/// shows, from which on the opponent goes after it.
-const TIRED: f64 = 0.15;
 /// How long, at most, it waits out of reach of a tired fighter's flurry
 /// before stepping in to pick its punches, in seconds: longer at lower
 /// levels, which press less.
@@ -267,6 +288,9 @@ pub struct Sight {
     /// How much of its arms' strength the other fighter has lost to tiring,
     /// from 0 fresh, as the bar under its tag shows it.
     pub their_tiredness: f64,
+    /// Punching does not tire the other fighter (a free fight): there is no
+    /// waiting for its flurry to end.
+    pub tireless: bool,
 }
 
 /// What the opponent knows of itself, at once: what it is doing, whether
@@ -337,7 +361,7 @@ struct Decided {
 pub struct Opponent {
     level: Level,
     traits: Traits,
-    distances: Distances,
+    fighters: Fighters,
     /// The state of its random draws (xorshift64*, Vigna 2016), never zero.
     state: u64,
     /// What it saw on each of the last steps, the newest last, and how many
@@ -381,7 +405,7 @@ impl Opponent {
         let mut opponent = Opponent {
             level,
             traits: level.traits(),
-            distances: BY_HAND,
+            fighters: BY_HAND,
             state: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
             seen: VecDeque::with_capacity(MEMORY),
             steps: 0,
@@ -409,9 +433,9 @@ impl Opponent {
         self.level
     }
 
-    /// It, fighting at `distances`.
-    pub fn at(self, distances: Distances) -> Opponent {
-        Opponent { distances, ..self }
+    /// It, fighting with `fighters`.
+    pub fn with(self, fighters: Fighters) -> Opponent {
+        Opponent { fighters, ..self }
     }
 
     /// A fresh round: it comes out of its corner with nothing on its mind,
@@ -436,6 +460,9 @@ impl Opponent {
     /// Lets `dt` seconds pass with `sight` on the screen and itself as
     /// `me` is, and says what it does now.
     pub fn tick(&mut self, dt: f64, sight: Sight, me: Itself) -> Wish {
+        if self.level == Level::Dummy {
+            return Wish::default();
+        }
         if self.seen.len() == MEMORY {
             self.seen.pop_front();
         }
@@ -493,7 +520,7 @@ impl Opponent {
                         .is_none_or(|was| was.forward != forward || step.progress < was.progress)
             })
         };
-        let in_reach = now.apart <= self.distances.reach;
+        let in_reach = now.apart <= self.fighters.reach;
         let to_body = now.them.punch.is_some_and(|punch| punch.to_body);
         if their_punch {
             self.pressure += 1.0;
@@ -511,8 +538,9 @@ impl Opponent {
         let dropped = now.them.ducking && !then.them.ducking;
         // A fresh fighter throwing punch after punch: it weathers the storm,
         // making room or covering up, and throws nothing into it; once the
-        // fighter has tired, it counters.
-        let storm = self.flurrying() && now.their_tiredness < TIRED;
+        // fighter has tired, it counters, as it does at once against one that
+        // never tires: waited out, that one's flurry has no end.
+        let storm = self.flurrying() && now.their_tiredness < self.fighters.tired && !now.tireless;
         if now.hit && self.notices() {
             self.hit_me(me, now.hit_body, storm);
         } else if their_punch && in_reach && self.notices() {
@@ -544,7 +572,7 @@ impl Opponent {
         }
         if step_began(false) && self.notices() {
             // It follows a fighter who steps back out of its reach.
-            if now.apart + 0.13 > self.distances.reach && self.chance(0.8) {
+            if now.apart + 0.13 > self.fighters.reach && self.chance(0.8) {
                 let wait = self.between((0.05, 0.25));
                 self.decide(wait, Planned::Act(Act::StepIn));
             }
@@ -606,7 +634,8 @@ impl Opponent {
         // Less the more tired it is, and more against a tired fighter.
         let chance = chance
             * (1.0 - 2.0 * me.tiredness).max(0.3)
-            * (1.0 + 0.5 * self.traits.press * (now.their_tiredness / TIRED).min(1.0));
+            * (1.0
+                + 0.5 * self.traits.press * (now.their_tiredness / self.fighters.tired).min(1.0));
         let chance = chance.min(0.95);
         if !self.chance(chance) {
             return false;
@@ -646,7 +675,8 @@ impl Opponent {
     /// shorter against a tired fighter, at its level's `press`.
     fn pace(&self, me: Itself, seen: Sight) -> f64 {
         let resting = 1.0 + PACING * me.tiredness;
-        let pressing = 1.0 - 0.5 * self.traits.press * (seen.their_tiredness / TIRED).min(1.0);
+        let pressing =
+            1.0 - 0.5 * self.traits.press * (seen.their_tiredness / self.fighters.tired).min(1.0);
         resting * pressing
     }
 
@@ -742,12 +772,12 @@ impl Opponent {
         if me.doing.step.is_some() || me.doing.punch.is_some() {
             return None;
         }
-        if seen.apart > self.distances.reach {
+        if seen.apart > self.fighters.reach {
             // Out of a flurry's reach, it waits for the flurry to end, or,
             // once the fighter throwing it has tired, steps in now and then
             // to pick its punches, at its level's `press`.
             if self.outlasting {
-                let picks = seen.their_tiredness >= TIRED
+                let picks = seen.their_tiredness >= self.fighters.tired
                     && self.chance(dt * self.traits.press / PICK_SECONDS);
                 if picks {
                     // In with a punch, thrown once the step is done.
@@ -765,7 +795,7 @@ impl Opponent {
         } else {
             2.5
         };
-        if seen.apart < self.distances.close && me.room_behind && self.chance(dt / make_room) {
+        if seen.apart < self.fighters.close && me.room_behind && self.chance(dt / make_room) {
             return Some(Act::StepOut);
         }
         if self.guard_in <= 0.0 {
@@ -1011,6 +1041,55 @@ mod tests {
         );
     }
 
+    /// Against a fighter whose arms never tire there is nothing to wait for:
+    /// the hard opponent stays in its reach and fights on, where it steps out
+    /// of the reach of one whose flurry will end.
+    #[test]
+    fn it_does_not_wait_out_a_fighter_who_never_tires() {
+        let answers = |tireless: bool| {
+            let sights: Vec<Sight> = flurry(0.55, 0.4, 6.0)
+                .into_iter()
+                .map(|sight| Sight { tireless, ..sight })
+                .collect();
+            let acts: Vec<Act> = (1..=8)
+                .flat_map(|seed| acts(&watch(Level::Hard, seed, &sights)))
+                .collect();
+            let count = |wanted: &[Act]| acts.iter().filter(|act| wanted.contains(act)).count();
+            (count(&[Act::StepOut]), count(&[Act::Jab, Act::Cross]))
+        };
+        let ((waits, _), (leaves, punches)) = (answers(false), answers(true));
+        assert!(
+            leaves * 4 < waits && punches > 24,
+            "it stepped out {waits} times from arms that tire and {leaves} from arms that do \
+             not, which it threw {punches} punches at in 48 seconds"
+        );
+    }
+
+    /// The dummy only stands there: whatever the other fighter does, near or
+    /// far, and however often it is hit, it makes no move and holds nothing.
+    #[test]
+    fn the_dummy_does_nothing() {
+        let mut sights = vec![standing(0.78); 120];
+        sights.extend(vec![standing(0.40); 120]);
+        sights.extend(flurry(0.55, 0.4, 20.0));
+        for sight in sights.iter_mut().step_by(24) {
+            sight.hit = true;
+        }
+        let wishes = watch(Level::Dummy, 3, &sights);
+        assert!(wishes.iter().all(|&wish| wish == Wish::default()));
+    }
+
+    /// The levels go round, the dummy after the hardest, and the page's
+    /// numbers name them in the same order.
+    #[test]
+    fn the_levels_go_round() {
+        for (index, level) in Level::ALL.into_iter().enumerate() {
+            assert_eq!(Level::from_index(index), Some(level));
+            assert_eq!(level.next(), Level::ALL[(index + 1) % Level::ALL.len()]);
+        }
+        assert_eq!(Level::from_index(Level::ALL.len()), None);
+    }
+
     /// What it does follows from its seed: the same for the same seed, and
     /// different for another.
     #[test]
@@ -1037,7 +1116,7 @@ mod tests {
         for (step, sight) in punched.iter_mut().enumerate().skip(at).take(20) {
             *sight = punching(0.62, (step - at) as f64 * DT);
         }
-        for level in Level::ALL {
+        for level in Level::FIGHTING {
             let quickest = (level.traits().reaction.0 / DT).round() as usize;
             let mut answered = 0;
             for seed in 1..=100 {
@@ -1080,7 +1159,7 @@ mod tests {
     fn in_reach_it_punches_and_sometimes_covers_up() {
         let sights = vec![standing(0.65); 120 * 60];
         let mut punches = Vec::new();
-        for level in Level::ALL {
+        for level in Level::FIGHTING {
             let wishes = watch(level, 11, &sights);
             let acts = acts(&wishes);
             let count = |wanted: Act| acts.iter().filter(|&&act| act == wanted).count();
@@ -1131,7 +1210,7 @@ mod tests {
         sights[at].hit = true;
         let calm = vec![standing(0.62); 150];
         let mut answered = Vec::new();
-        for level in Level::ALL {
+        for level in Level::FIGHTING {
             let count = (1..=200)
                 .filter(|&seed| watch(level, seed, &sights) != watch(level, seed, &calm))
                 .count();

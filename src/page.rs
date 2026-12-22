@@ -39,6 +39,10 @@ pub enum Moment {
     Knockout,
     /// A game controller played a fighter.
     Controller,
+    /// The players kept fighting once a fight was over.
+    KeepFighting,
+    /// A fight against the dummy, which only stands there.
+    Dummy,
 }
 
 impl Moment {
@@ -53,6 +57,8 @@ impl Moment {
             Moment::Step => 64,
             Moment::Knockout => 128,
             Moment::Controller => 256,
+            Moment::KeepFighting => 512,
+            Moment::Dummy => 1024,
         }
     }
 
@@ -68,6 +74,8 @@ impl Moment {
             Moment::Restart => "restart",
             Moment::Knockout => "knockout",
             Moment::Controller => "controller",
+            Moment::KeepFighting => "keep-fighting",
+            Moment::Dummy => "dummy",
         }
     }
 }
@@ -199,7 +207,8 @@ pub fn show_pads(pads: &[(u8, PadKind, usize)], prompts: Option<PadKind>) {
 
 /// Tells the page where the buttons are, in the page's pixels, by name:
 /// the left fighter's `jab1`, `cross1`, `in1`, `out1`, `block1`, `duck1`,
-/// and `lean1`, then `pause`, `restart`, `sound`, `sandbox`.
+/// and `lean1`, then `pause`, `restart`, `sound`, `sandbox`, and `level`,
+/// and once a fight is over its card's `again` and `keep`.
 pub fn show_buttons(buttons: &[(Button, Rect)]) {
     let list: Vec<String> = buttons
         .iter()
@@ -228,6 +237,8 @@ pub fn button_name(button: Button) -> String {
         Button::Sound => "sound".to_string(),
         Button::Sandbox => "sandbox".to_string(),
         Button::Level => "level".to_string(),
+        Button::Again => "again".to_string(),
+        Button::KeepFighting => "keep".to_string(),
     }
 }
 

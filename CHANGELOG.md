@@ -3,6 +3,13 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.14 (2026-12-22)
+
+- When a fight is over, you can keep fighting: the result card has a new button for it. Both fighters get full arms that never tire, the computer opponent fights back, and there is no clock and no count, until you start the next fight.
+- A new choice of opponent, the dummy: it only stands there and never fights back, so you can punch it as much as you want.
+- In Moves: AI the arms last until the last round: they tire half as fast, and the break between rounds gives most of their strength back, so punches in the third round still hurt.
+- In Moves: AI a fighter who goes down no longer gets stuck bent over or on its knees.
+
 ## v0.13 (2026-12-21)
 
 - Moves: AI has a new AI, and its punches hurt: it drives its shoulder and hips into them, and a hard punch to the head can rock a fighter, whose legs give for a moment, knock it down, or knock it out.

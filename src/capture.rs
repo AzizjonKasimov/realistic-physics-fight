@@ -19,11 +19,14 @@
 //!                   own tools do (`Materials`), from the start or, after
 //! --set-at STEP     from that many steps on, to show a change and the way
 //!                   before from the same moment
-//! --every N         also save the screen every N steps, as OUT-NNNN.png
+//! --every N         also save the screen every N steps, as OUT-NNNN.png,
+//! --from STEP       from that step on (default the first): the steps before
+//!                   are played without a picture, so that a moment late in
+//!                   a bout is there in seconds
 //! --seed S          what the computer opponent's decisions follow from
 //!                   (default 1)
-//! --level L         the opponent's level: easy, normal (the default), or
-//!                   hard
+//! --level L         the opponent's level: easy, normal (the default),
+//!                   hard, or dummy, which only stands there
 //! --rounds N        how many rounds the bout has (default 3)
 //! --round-seconds S how long a round lasts (default 60), and the rest
 //! --break-seconds S between two (default 10): shorter for films of a
@@ -54,9 +57,12 @@
 //! `in1`, and `out1` press a jab, a cross, a step in, and a step back;
 //! `block1=on`, `duck1=on`, and `lean1=on` hold a block, a duck, and a lean
 //! back, and `=off` lets go. `player2` has a second player take the right
-//! fighter, who then moves only as the script says. `hold=NAME` and
-//! `release` draw one of the left fighter's buttons held down (`jab1`,
-//! `block1`, ...), as a finger on it would, for pictures of the buttons in
+//! fighter, who then moves only as the script says. `keep` has the players
+//! keep fighting once the fight is over, as the button on its card does;
+//! `pause` pauses the fight, and once more has it go on.
+//! `hold=NAME` and `release` draw one of the left fighter's buttons held
+//! down (`jab1`, `block1`, ...), or one on the card that ends a fight
+//! (`again`, `keep`), as a finger on it would, for pictures of the buttons in
 //! use. For example
 //! `in1:wait=30:jab1:wait=30:block1=on:hold=block1:wait=60:block1=off:release`.
 //!
@@ -103,6 +109,8 @@ pub struct Request {
     script: Vec<Step>,
     frames: Option<usize>,
     every: Option<usize>,
+    /// The first step `every` saves the screen on (`--from`).
+    from: usize,
     seed: u64,
     level: Level,
     rules: Rules,
@@ -131,6 +139,8 @@ enum Step {
     Press(usize, Act),
     Hold(usize, Hold, bool),
     SecondPlayer,
+    KeepFighting,
+    Pause,
     Show(Button),
     Release,
 }
@@ -180,7 +190,7 @@ pub fn request() -> Option<Request> {
             .find(|level| level.name() == name)
             .unwrap_or_else(|| {
                 fail(&format!(
-                    "--level wants easy, normal, or hard, not `{name}`"
+                    "--level wants easy, normal, hard, or dummy, not `{name}`"
                 ))
             }),
     };
@@ -238,6 +248,7 @@ pub fn request() -> Option<Request> {
         script,
         frames: number("--frames"),
         every: number("--every"),
+        from: number("--from").unwrap_or(0),
         seed: number("--seed").unwrap_or(1) as u64,
         level,
         rules,
@@ -307,6 +318,13 @@ fn fighter_button(name: &str) -> Option<Button> {
         .find(|&button| button_name(button) == name)
 }
 
+/// The button of the card that ends a fight, by its name: `again`, `keep`.
+fn card_button(name: &str) -> Option<Button> {
+    [Button::Again, Button::KeepFighting]
+        .into_iter()
+        .find(|&button| button_name(button) == name)
+}
+
 fn parse(spec: &str) -> Result<Vec<Step>, String> {
     spec.split(':')
         .map(str::trim)
@@ -322,9 +340,12 @@ fn parse(spec: &str) -> Result<Vec<Step>, String> {
                     .map(Step::Wait)
                     .map_err(|_| format!("`{part}` wants a number of steps")),
                 ("hold", Some(button), _) => fighter_button(button)
+                    .or_else(|| card_button(button))
                     .map(Step::Show)
                     .ok_or_else(|| format!("no button `{button}`")),
                 ("player2", None, _) => Ok(Step::SecondPlayer),
+                ("keep", None, _) => Ok(Step::KeepFighting),
+                ("pause", None, _) => Ok(Step::Pause),
                 ("release", None, _) => Ok(Step::Release),
                 (_, None, Some(Button::Act(fighter, act))) => Ok(Step::Press(fighter, act)),
                 (_, Some("on"), Some(Button::Hold(fighter, hold))) => {
@@ -454,11 +475,20 @@ fn parse_replay(spec: &str) -> Result<Vec<Vec<(usize, realistic_physics::Move)>>
 pub async fn run(request: Request) {
     warm_glyphs().await;
     let mut materials = realistic_physics::Materials::default();
-    for (_, name, value) in request.settings.iter().filter(|(at, ..)| at.is_none()) {
+    let from_the_start: Vec<(String, String)> = request
+        .settings
+        .iter()
+        .filter(|(at, ..)| at.is_none())
+        .map(|(_, name, value)| (name.clone(), value.clone()))
+        .collect();
+    for (name, value) in &from_the_start {
         materials
             .set(name, value)
             .unwrap_or_else(|error| fail(&error));
     }
+    // The engine lays them over the body the AI learned on, whose own
+    // settings would win over the materials' otherwise.
+    realistic_physics::scenarios::use_settings(from_the_start);
     let mut game = Game::with(request.seed, request.level, request.rules, materials);
     let length: usize = match &request.replay {
         Some(replay) => replay.len(),
@@ -509,6 +539,8 @@ pub async fn run(request: Request) {
                 Step::Press(fighter, act) => game.press(fighter, act),
                 Step::Hold(fighter, hold, on) => holds[fighter][hold.index()] = on,
                 Step::SecondPlayer => second_player = true,
+                Step::KeepFighting => game.keep_fighting(),
+                Step::Pause => game.running = !game.running,
                 Step::Show(button) => shown.push(button),
                 Step::Release => shown.clear(),
             }
@@ -529,9 +561,10 @@ pub async fn run(request: Request) {
         let doing_before = [LEFT, RIGHT].map(|fighter| game.world.fighter_doing(fighter));
         match &request.replay {
             Some(replay) => game.step_moves(replay.get(frame).map_or(&[][..], Vec::as_slice)),
-            None => {
+            None if game.running => {
                 game.step();
             }
+            None => {}
         }
         if let Some((foley, mix)) = sound.as_mut() {
             mix.step(&foley.hear(&game.world));
@@ -602,7 +635,7 @@ pub async fn run(request: Request) {
             println!("step {}: {how}", frame + 1);
         }
         if let Some(every) = request.every.filter(|&every| every > 0) {
-            if (frame + 1) % every == 0 {
+            if frame + 1 >= request.from && (frame + 1) % every == 0 {
                 save(&game, &request, &shown, Some(frame + 1)).await;
             }
         }
