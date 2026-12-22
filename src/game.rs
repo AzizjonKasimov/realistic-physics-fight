@@ -697,7 +697,10 @@ impl Game {
 }
 
 /// Two unhurt fighters facing each other, a step out of each other's reach,
-/// the right built as the left's mirror image.
+/// the right built as the left's mirror image. The engine builds a fighter
+/// for these settings once, which takes half a second and more, and makes
+/// every later fight's two from it (its `kept.rs`), so only the first fight
+/// waits for them.
 fn new_fighters(materials: rp::Materials) -> rp::World {
     rp::create_side_fighters(materials)
 }

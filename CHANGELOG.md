@@ -3,6 +3,10 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.15.1 (2026-12-22)
+
+- The next fight begins right away when you press FIGHT AGAIN, change the opponent, or restart. Before, the page froze for over half a second, and longer on a phone, while it built new fighters.
+
 ## v0.15 (2026-12-22)
 
 - The boxers wear clothes now: shorts, hand wraps and boots, blue for the left one and red for the right one, so you can tell them apart at a glance. How they fight did not change.
