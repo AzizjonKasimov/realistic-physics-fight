@@ -1,11 +1,10 @@
-//! Fight: two fighters on the realistic_physics engine, seen from the side
-//! and facing each other, each driven by a player's moves (a jab, a cross,
-//! steps in and back, and, held, a block, a duck, and a lean back), or the
-//! right one by a computer opponent while nobody plays it, over three
-//! rounds. The engine does the bodies, how they move, their injuries, the
-//! drawing of them, and their sound; this game adds the players' controls,
-//! the opponent, the rounds, and the screen around the fight. The browser
-//! version sits on the engine's website, under the sandbox
+//! Fight: two fighters on the realistic_physics engine, seen from the side and
+//! facing each other, each driven by a player's moves (a jab, a cross, and
+//! steps in and back), or the right one by a computer opponent while nobody
+//! plays it, over three rounds. The engine does the bodies, the AI that moves
+//! them, their injuries, the drawing of them, and their sound; this game adds
+//! the players' controls, the opponent, the rounds, and the screen around the
+//! fight. The browser version sits on the engine's website, under the sandbox
 //! (`web/index.html`).
 
 use macroquad::prelude::*;
@@ -26,7 +25,7 @@ mod page;
 #[cfg(test)]
 mod trial;
 
-use controls::{Act, Button, Controls, Hold, Intents};
+use controls::{Act, Button, Controls, Intents};
 use game::{Game, LEFT, RIGHT};
 use hud::{Layout, Prompts};
 use page::Moment;
@@ -54,8 +53,8 @@ fn main() {
         println!("{}", game::version_label());
         return;
     }
-    // `RP_AIS=FOLDER` has the fighters the AI moves moved by a training
-    // run's AIs (its `ais` folder) in place of those built into the engine
+    // `RP_AIS=FOLDER` has the fighters moved by a training run's AIs (its
+    // `ais` folder) in place of those built into the engine
     // (`rp::use_ais_from`): for films and checks of AIs not built in yet.
     #[cfg(not(target_arch = "wasm32"))]
     if let Ok(folder) = std::env::var("RP_AIS") {
@@ -80,7 +79,7 @@ async fn run() {
     // A different opponent every visit: what it does follows from the moment
     // the game starts. Its level is the one chosen on the page's start card.
     let seed = (macroquad::miniquad::date::now() * 1000.0) as u64;
-    let mut game = Game::chosen(seed, page::chosen_level(), page::chosen_ai_moves());
+    let mut game = Game::new(seed, page::chosen_level());
     let mut controls = Controls::default();
     let mut sound = rp::sound::Player::start();
     let mut shown: Option<Layout> = None;
@@ -105,14 +104,9 @@ async fn run() {
             page::has_sandbox(),
             prompts,
         );
-        if game.ai_moves() {
-            layout = layout.without_holds();
-        }
         if game.outcome().is_some() {
             layout = layout.with_choices();
         }
-        // A phone's own block, duck, and lean back too (`pads.rs`).
-        controls.pads.phone_holds_left_out = game.ai_moves();
         if shown.as_ref() != Some(&layout) {
             page::show_buttons(&layout.buttons);
             shown = Some(layout.clone());
@@ -211,11 +205,6 @@ fn apply(game: &mut Game, intents: &Intents) {
             if intents.acts[fighter][act.index()] {
                 game.press(fighter, act);
             }
-        }
-        // While nobody plays the right fighter, each step gives it what the
-        // computer opponent holds instead (`Game::step`).
-        for hold in Hold::ALL {
-            game.hold(fighter, hold, intents.holds[fighter][hold.index()]);
         }
         let [toward, away] = intents.walks[fighter];
         game.walk(fighter, toward, away);

@@ -1,17 +1,16 @@
 //! The screen around the fighters: the game's name and version and its few
 //! buttons along the top, the opponent's level among them, the round and its
 //! clock with each fighter's clean punches between them, a tag over each
-//! fighter saying who plays it, and the left fighter's moves as buttons
-//! along the bottom, sized for fingers on a touch screen: its steps, its
-//! lean back, and its duck at the left, under a left thumb, and its jab, its
-//! cross, and its block at the right, under a right thumb. Each button shows
-//! the key that makes its move, or once the player uses a game controller
-//! the controller's own button (`glyphs.rs`). A second player's keys are
-//! written between them. Between rounds a card gives the score, and once
-//! the fight is over a card says how it ended and who won, with a button to
-//! fight again and one to keep fighting. The fighters are drawn by the
-//! engine (`rp::draw`), as large as fits between the two rows with the room
-//! the camera leaves them (`camera.rs`).
+//! fighter saying who plays it, and the left fighter's moves as buttons along
+//! the bottom, sized for fingers on a touch screen: its steps at the left,
+//! under a left thumb, and its jab and its cross at the right, under a right
+//! thumb. Each button shows the key that makes its move, or once the player
+//! uses a game controller the controller's own button (`glyphs.rs`). A second
+//! player's keys are written between them. Between rounds a card gives the
+//! score, and once the fight is over a card says how it ended and who won,
+//! with a button to fight again and one to keep fighting. The fighters are
+//! drawn by the engine (`rp::draw`), as large as fits between the two rows
+//! with the room the camera leaves them (`camera.rs`).
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -22,7 +21,7 @@ use rp::scenarios::SCENARIO_WIDTH;
 
 use crate::bout::{self, Count, Outcome, Stage};
 use crate::camera::Camera;
-use crate::controls::{Act, Button, Hold};
+use crate::controls::{Act, Button};
 use crate::game::{version_label, Game, LEFT, RIGHT};
 use crate::glyphs::{self, Face, Glyph, Way};
 use crate::opponent::Level;
@@ -42,9 +41,8 @@ const FIGHTERS: [Color; 2] = [
 const MARGIN: f32 = 10.0;
 /// The height of the buttons along the top.
 const CHIP_HEIGHT: f32 = 30.0;
-/// The height of one row of the fighter's buttons, for a mouse and for
-/// fingers; the buttons stand in two rows.
-const ROW_HEIGHT: [f32; 2] = [50.0, 54.0];
+/// The height of the fighter's buttons, for a mouse and for fingers.
+const MOVE_HEIGHT: [f32; 2] = [106.0, 114.0];
 /// The room between two of the fighter's buttons.
 const BUTTON_GAP: f32 = 6.0;
 /// The least room left beside the fighters at each side of the window.
@@ -69,10 +67,9 @@ const TEXT_SIZES: [f32; 9] = [13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 20.0, 28.0, 34
 /// The two lines the fighters are drawn between in a window `height` tall:
 /// under the top row of buttons, and over the fighter's buttons.
 fn fighters_between(height: f32, touch: bool) -> (f32, f32) {
-    let rows = 2.0 * ROW_HEIGHT[usize::from(touch)] + BUTTON_GAP;
     (
         MARGIN + CHIP_HEIGHT + MARGIN + 34.0,
-        height - MARGIN - rows - MARGIN,
+        height - MARGIN - MOVE_HEIGHT[usize::from(touch)] - MARGIN,
     )
 }
 
@@ -168,15 +165,6 @@ impl Layout {
         }
     }
 
-    /// The same layout without the buttons for a block, a duck, and a lean
-    /// back: for fighters the engine's movement AI moves, which have none
-    /// yet (`Game::ai_moves`).
-    pub fn without_holds(mut self) -> Layout {
-        self.buttons
-            .retain(|(button, _)| !matches!(button, Button::Hold(..)));
-        self
-    }
-
     /// The same layout with the two buttons of the card that ends a fight,
     /// while it stands.
     pub fn with_choices(self) -> Layout {
@@ -251,45 +239,21 @@ impl Layout {
 }
 
 /// The left fighter's buttons in a window `width` wide, under the line
-/// `bottom` the fighters stand on: at the left its lean back over its step
-/// back, its duck, and its step in, laid out as W over A S D; at the right
-/// its jab, its cross, and its block, each as tall as both rows.
+/// `bottom` the fighters stand on: at the left its step back and its step in,
+/// at the right its jab and its cross.
 fn fighter_buttons(width: f32, bottom: f32, touch: bool) -> Vec<(Button, Rect)> {
-    let tall = ROW_HEIGHT[usize::from(touch)];
-    let each = ((width * 0.5 - MARGIN - 2.0 * BUTTON_GAP - 8.0) / 3.0).clamp(48.0, 118.0);
-    let (upper, lower) = (bottom + MARGIN, bottom + MARGIN + tall + BUTTON_GAP);
-    let from_left = |column: f32| MARGIN + column * (each + BUTTON_GAP);
-    let from_right = |column: f32| width - MARGIN - each - column * (each + BUTTON_GAP);
-    let both_rows = 2.0 * tall + BUTTON_GAP;
+    let each = ((width * 0.5 - MARGIN - BUTTON_GAP - 8.0) / 2.0).clamp(48.0, 118.0);
+    let next = each + BUTTON_GAP;
+    let button = |act: Act, x: f32| {
+        let place = Rect::new(x, bottom + MARGIN, each, MOVE_HEIGHT[usize::from(touch)]);
+        (Button::Act(LEFT, act), place)
+    };
+    let right = width - MARGIN - each;
     vec![
-        (
-            Button::Hold(LEFT, Hold::Lean),
-            Rect::new(from_left(1.0), upper, each, tall),
-        ),
-        (
-            Button::Act(LEFT, Act::StepOut),
-            Rect::new(from_left(0.0), lower, each, tall),
-        ),
-        (
-            Button::Hold(LEFT, Hold::Duck),
-            Rect::new(from_left(1.0), lower, each, tall),
-        ),
-        (
-            Button::Act(LEFT, Act::StepIn),
-            Rect::new(from_left(2.0), lower, each, tall),
-        ),
-        (
-            Button::Act(LEFT, Act::Jab),
-            Rect::new(from_right(2.0), upper, each, both_rows),
-        ),
-        (
-            Button::Act(LEFT, Act::Cross),
-            Rect::new(from_right(1.0), upper, each, both_rows),
-        ),
-        (
-            Button::Hold(LEFT, Hold::Block),
-            Rect::new(from_right(0.0), upper, each, both_rows),
-        ),
+        button(Act::StepOut, MARGIN),
+        button(Act::StepIn, MARGIN + next),
+        button(Act::Jab, right - next),
+        button(Act::Cross, right),
     ]
 }
 
@@ -415,7 +379,7 @@ pub fn draw_parts(game: &Game, layout: &Layout, held: &[Button], parts: Parts) {
     }
     for &(button, rect) in &layout.buttons {
         let shown = match button {
-            Button::Act(..) | Button::Hold(..) => parts.buttons,
+            Button::Act(..) => parts.buttons,
             // Drawn with their card (`draw_ending`).
             Button::Again | Button::KeepFighting => false,
             _ => parts.chips,
@@ -993,17 +957,13 @@ fn fighter_label(button: Button, narrow: bool) -> (&'static str, &'static str, O
         Button::Act(_, Act::StepOut) => {
             (if narrow { "BACK" } else { "STEP BACK" }, "A", Some(false))
         }
-        Button::Hold(_, Hold::Block) => ("BLOCK", "L", None),
-        Button::Hold(_, Hold::Duck) => ("DUCK", "S", None),
-        Button::Hold(_, Hold::Lean) => (if narrow { "LEAN" } else { "LEAN BACK" }, "W", None),
         _ => ("", "", None),
     }
 }
 
 /// The button of a game controller of `kind` that makes a fighter's move:
 /// the D-pad's way for a step (toward the other fighter is right for the
-/// left fighter), a lean back (up), or a duck (down); the left trigger for a
-/// jab, the right one for a cross, and the right shoulder for a block.
+/// left fighter), the left trigger for a jab, and the right one for a cross.
 fn fighter_glyph(button: Button, kind: PadKind) -> Option<Glyph> {
     let toward = |fighter: usize| {
         if fighter == LEFT {
@@ -1022,11 +982,8 @@ fn fighter_glyph(button: Button, kind: PadKind) -> Option<Glyph> {
     Some(match button {
         Button::Act(fighter, Act::StepIn) => Glyph::DPad(toward(fighter)),
         Button::Act(fighter, Act::StepOut) => Glyph::DPad(away(fighter)),
-        Button::Hold(_, Hold::Lean) => Glyph::DPad(Way::Up),
-        Button::Hold(_, Hold::Duck) => Glyph::DPad(Way::Down),
         Button::Act(_, Act::Jab) => Glyph::Named(kind.jab_name()),
         Button::Act(_, Act::Cross) => Glyph::Named(kind.cross_name()),
-        Button::Hold(_, Hold::Block) => Glyph::Named(kind.block_name()),
         _ => return None,
     })
 }
@@ -1041,8 +998,7 @@ fn draw_button(
 ) {
     let (fighter, accent) = match button {
         Button::Act(fighter, Act::Jab | Act::Cross) => (fighter, FIGHTERS[fighter]),
-        Button::Hold(fighter, Hold::Block) => (fighter, palette.tool_accent),
-        Button::Act(fighter, _) | Button::Hold(fighter, _) => (fighter, palette.hud_border),
+        Button::Act(fighter, _) => (fighter, palette.hud_border),
         _ => {
             let label = top_label(
                 button,
@@ -1170,17 +1126,11 @@ fn draw_second_players_keys(layout: &Layout, palette: &Palette) {
     };
     let (from, to) = (step_in.x + step_in.w, jab.x);
     let switch;
-    let mut lines = vec!["PLAYER 2 PLAYS THE RIGHT FIGHTER"];
-    // A fighter the AI moves has no block, duck, or lean back, so its layout
-    // has no button for them.
-    if rect_of(Button::Hold(LEFT, Hold::Block)).is_some() {
-        lines.extend([
-            "ARROWS  step, lean back, duck",
-            ",  jab     .  cross     /  block",
-        ]);
-    } else {
-        lines.extend(["ARROWS  step", ",  jab     .  cross"]);
-    }
+    let mut lines = vec![
+        "PLAYER 2 PLAYS THE RIGHT FIGHTER",
+        "ARROWS  step",
+        ",  jab     .  cross",
+    ];
     // With a game controller connected, a second one plays it too.
     if let Some(kind) = layout.prompts.connected {
         switch = format!("{}  switches a controller's fighter", kind.switch_name());
@@ -1255,11 +1205,7 @@ fn top_label(
         Button::Sound if muted => ("M off", "M  sound off", "sound off"),
         Button::Sound => ("M", "M  sound", "sound"),
         Button::Sandbox => ("<", "< Sandbox", "< Sandbox"),
-        Button::Level
-        | Button::Again
-        | Button::KeepFighting
-        | Button::Act(..)
-        | Button::Hold(..) => ("", "", ""),
+        Button::Level | Button::Again | Button::KeepFighting | Button::Act(..) => ("", "", ""),
     };
     if narrow {
         short
@@ -1347,8 +1293,8 @@ mod tests {
         (844.0, 390.0, true),
     ];
 
-    /// The left fighter has a button for each of its seven moves, all on
-    /// the screen under the fighters, none over another, at every size.
+    /// The left fighter has a button for each of its four moves, all on the
+    /// screen under the fighters, none over another, at every size.
     #[test]
     fn every_move_has_a_button_of_its_own() {
         for (width, height, touch) in WINDOWS {
@@ -1356,7 +1302,6 @@ mod tests {
             let mut wanted: Vec<Button> = Act::ALL
                 .into_iter()
                 .map(|act| Button::Act(LEFT, act))
-                .chain(Hold::ALL.into_iter().map(|hold| Button::Hold(LEFT, hold)))
                 .collect();
             for (index, &(button, rect)) in layout.buttons.iter().enumerate() {
                 wanted.retain(|&other| other != button);

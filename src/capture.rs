@@ -52,42 +52,37 @@
 //!                   step's time a step
 //! ```
 //!
-//! Script steps: `wait=N` lets N steps pass. A fighter's move is its name
-//! with the fighter's number, 1 the left and 2 the right: `jab1`, `cross1`,
-//! `in1`, and `out1` press a jab, a cross, a step in, and a step back;
-//! `block1=on`, `duck1=on`, and `lean1=on` hold a block, a duck, and a lean
-//! back, and `=off` lets go. `player2` has a second player take the right
-//! fighter, who then moves only as the script says. `keep` has the players
-//! keep fighting once the fight is over, as the button on its card does;
-//! `pause` pauses the fight, and once more has it go on.
-//! `hold=NAME` and `release` draw one of the left fighter's buttons held
-//! down (`jab1`, `block1`, ...), or one on the card that ends a fight
-//! (`again`, `keep`), as a finger on it would, for pictures of the buttons in
-//! use. For example
-//! `in1:wait=30:jab1:wait=30:block1=on:hold=block1:wait=60:block1=off:release`.
+//! Script steps: `wait=N` lets N steps pass. A fighter's move is its name with
+//! the fighter's number, 1 the left and 2 the right: `jab1`, `cross1`, `in1`,
+//! and `out1` press a jab, a cross, a step in, and a step back. `player2` has
+//! a second player take the right fighter, who then moves only as the script
+//! says. `keep` has the players keep fighting once the fight is over, as the
+//! button on its card does; `pause` pauses the fight, and once more has it go
+//! on. `hold=NAME` and `release` draw one of the left fighter's buttons held
+//! down (`jab1`, `in1`, ...), or one on the card that ends a fight (`again`,
+//! `keep`), as a finger on it would, for pictures of the buttons in use. For
+//! example `wait=70:in1:wait=40:jab1:hold=jab1:wait=10:release:wait=60`: the
+//! AI takes the fighters after their first second.
 //!
-//! A gesture is the engine's way of writing both side-view fighters' moves,
-//! as its capture mode films them (`--side --gesture`) and its random
-//! fights print them (`print_random_fights` with `RP_SEED` and
-//! `RP_GESTURE=1`): a tool and its place first, which the game passes over,
-//! then `wait=N`, `jab`, `cross`, `step=in`, `step=out`, `back=on`,
-//! `duck=on`, and `block=on` (and `=off`), the second fighter's with a 2
-//! after the word (`cross2`, `step2=in`). Both fighters move only as it
-//! says, so an engine fight plays in the game step for step as it played
-//! there, unless a fighter punches while blocking or steps past the ring's
-//! edge, which the game's rules change: random fight 90 knocks the left
-//! fighter out on step 159. With `--replay` the moves reach the engine as
-//! written, on the steps written: a bout the trial recorded, its own
-//! opponent's decisions included, plays again step for step, on the engine
-//! the game is built on, and the same moves on another engine show what
-//! that engine does with them. Every saved frame names each bone showing
-//! through unbroken skin there and where on the screen it shows.
+//! A gesture is the engine's way of writing both side-view fighters' moves, as
+//! its capture mode films them (`--side --gesture`) and its random fights
+//! print them (`print_random_fights` with `RP_SEED` and `RP_GESTURE=1`): a
+//! tool and its place first, which the game passes over, then `wait=N`, `jab`,
+//! `cross`, `step=in`, and `step=out`, the second fighter's with a 2 after the
+//! word (`cross2`, `step2=in`). Both fighters move only as it says, so an
+//! engine fight plays in the game step for step as it played there, unless a
+//! fighter steps past the ring's edge, which the game's rules stop. With
+//! `--replay` the moves reach the engine as written, on the steps written: a
+//! bout the trial recorded, its own opponent's decisions included, plays again
+//! step for step, on the engine the game is built on, and the same moves on
+//! another engine show what that engine does with them. Every saved frame
+//! names each bone showing through unbroken skin there and where on the screen
+//! it shows.
 //!
 //! Besides each punch that lands, each count, and the ending, the capture
-//! prints every move either fighter sets off or lets go of, the computer
-//! opponent's too, on its step (`step 212: the right fighter leans back`),
-//! to find the moments worth filming: it leans back as the other steps in,
-//! counters as the other's arm comes back, blocks the second punch.
+//! prints every move either fighter sets off, the computer opponent's too, on
+//! its step (`step 212: the right fighter steps out`), to find the moments
+//! worth filming.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -96,7 +91,7 @@ use std::process;
 use macroquad::prelude::*;
 
 use crate::bout::{Outcome, Rules};
-use crate::controls::{Act, Button, Hold};
+use crate::controls::{Act, Button};
 use crate::game::{Game, LEFT, RIGHT};
 use crate::hud::{self, Layout, Prompts};
 use crate::opponent::Level;
@@ -137,7 +132,6 @@ pub struct Request {
 enum Step {
     Wait(usize),
     Press(usize, Act),
-    Hold(usize, Hold, bool),
     SecondPlayer,
     KeepFighting,
     Pause,
@@ -309,11 +303,6 @@ fn fighter_button(name: &str) -> Option<Button> {
             Act::ALL
                 .into_iter()
                 .map(move |act| Button::Act(fighter, act))
-                .chain(
-                    Hold::ALL
-                        .into_iter()
-                        .map(move |hold| Button::Hold(fighter, hold)),
-                )
         })
         .find(|&button| button_name(button) == name)
 }
@@ -348,12 +337,6 @@ fn parse(spec: &str) -> Result<Vec<Step>, String> {
                 ("pause", None, _) => Ok(Step::Pause),
                 ("release", None, _) => Ok(Step::Release),
                 (_, None, Some(Button::Act(fighter, act))) => Ok(Step::Press(fighter, act)),
-                (_, Some("on"), Some(Button::Hold(fighter, hold))) => {
-                    Ok(Step::Hold(fighter, hold, true))
-                }
-                (_, Some("off"), Some(Button::Hold(fighter, hold))) => {
-                    Ok(Step::Hold(fighter, hold, false))
-                }
                 _ => Err(format!("unknown script step `{part}`")),
             }
         })
@@ -385,11 +368,6 @@ fn parse_gesture(spec: &str) -> Result<Vec<Step>, String> {
             Some(base) => (base, RIGHT),
             None => (word, LEFT),
         };
-        let held = |setting: Option<&str>| match setting {
-            Some("on") => Ok(true),
-            Some("off") => Ok(false),
-            _ => Err(format!("`{part}` wants =on or =off")),
-        };
         steps.push(match (base, setting) {
             ("wait", Some(frames)) => Step::Wait(
                 frames
@@ -400,9 +378,6 @@ fn parse_gesture(spec: &str) -> Result<Vec<Step>, String> {
             ("cross", None) => Step::Press(fighter, Act::Cross),
             ("step", Some("in")) => Step::Press(fighter, Act::StepIn),
             ("step", Some("out")) => Step::Press(fighter, Act::StepOut),
-            ("back", _) => Step::Hold(fighter, Hold::Lean, held(setting)?),
-            ("duck", _) => Step::Hold(fighter, Hold::Duck, held(setting)?),
-            ("block", _) => Step::Hold(fighter, Hold::Block, held(setting)?),
             ("shove", _) => return Err(format!("the game has no shoves: `{part}`")),
             _ => return Err(format!("unknown gesture step `{part}`")),
         });
@@ -435,11 +410,6 @@ fn parse_replay(spec: &str) -> Result<Vec<Vec<(usize, realistic_physics::Move)>>
             Some(base) => (base, RIGHT),
             None => (word, LEFT),
         };
-        let held = |setting: Option<&str>| match setting {
-            Some("on") => Ok(true),
-            Some("off") => Ok(false),
-            _ => Err(format!("`{part}` wants =on or =off")),
-        };
         let made = match (base, setting) {
             ("wait", Some(frames)) => {
                 let frames: usize = frames
@@ -452,9 +422,6 @@ fn parse_replay(spec: &str) -> Result<Vec<Vec<(usize, realistic_physics::Move)>>
             ("cross", None) => Move::Cross,
             ("step", Some("in")) => Move::StepIn,
             ("step", Some("out")) => Move::StepOut,
-            ("back", _) => Move::LeanBack(held(setting)?),
-            ("duck", _) => Move::Duck(held(setting)?),
-            ("block", _) => Move::Block(held(setting)?),
             ("shove", Some(newton_seconds)) => Move::Shoved(
                 newton_seconds
                     .parse()
@@ -505,7 +472,6 @@ pub async fn run(request: Request) {
     let mut script = request.script.iter().copied().peekable();
     let mut waiting = 0;
     let mut shown: Vec<Button> = Vec::new();
-    let mut holds = [[false; 3]; 2];
     let mut second_player = false;
     // The game hears the world after each step and mixes it as it plays it
     // (`main.rs`: `Game::advance` and `Player`), one step's time a step.
@@ -537,7 +503,6 @@ pub async fn run(request: Request) {
             match step {
                 Step::Wait(frames) => waiting = frames,
                 Step::Press(fighter, act) => game.press(fighter, act),
-                Step::Hold(fighter, hold, on) => holds[fighter][hold.index()] = on,
                 Step::SecondPlayer => second_player = true,
                 Step::KeepFighting => game.keep_fighting(),
                 Step::Pause => game.running = !game.running,
@@ -548,13 +513,6 @@ pub async fn run(request: Request) {
         waiting = waiting.saturating_sub(1);
         if second_player {
             game.second_player_joins();
-        }
-        // While no second player has taken the right fighter, each step
-        // gives it what the computer opponent holds instead (`Game::step`).
-        for fighter in [LEFT, RIGHT] {
-            for hold in Hold::ALL {
-                game.hold(fighter, hold, holds[fighter][hold.index()]);
-            }
         }
         let ended = game.outcome().is_some();
         let counting = game.bout.count().is_some();
@@ -570,9 +528,8 @@ pub async fn run(request: Request) {
             mix.step(&foley.hear(&game.world));
         }
         let side = |fighter: usize| if fighter == LEFT { "left" } else { "right" };
-        // Each move either fighter sets off or lets go of, the computer
-        // opponent's too, as the screen shows them, to find the moments a
-        // film shows (it leans back as the other steps in, counters, blocks).
+        // Each move either fighter sets off, the computer opponent's too, as
+        // the screen shows them, to find the moments a film shows.
         for fighter in [LEFT, RIGHT] {
             if let (Some(before), Some(now)) =
                 (doing_before[fighter], game.world.fighter_doing(fighter))
@@ -649,8 +606,7 @@ pub async fn run(request: Request) {
 }
 
 /// The window's layout as the capture asks for it: the fighters standing on
-/// `--floor` where it is given, without the buttons for the moves no AI
-/// has learned where the AI moves the fighters (`--set fighters_by_ai=true`).
+/// `--floor` where it is given.
 fn layout(request: &Request) -> Layout {
     let mut layout = Layout::new(
         screen_width(),
@@ -664,12 +620,6 @@ fn layout(request: &Request) -> Layout {
     );
     if let Some(floor) = request.floor {
         layout.bottom = floor;
-    }
-    let by_ai = request.settings.iter().any(|(at, name, value)| {
-        at.is_none() && name == "fighters_by_ai" && value.trim() == "true"
-    });
-    if by_ai {
-        layout = layout.without_holds();
     }
     layout
 }
@@ -720,53 +670,29 @@ async fn save(game: &Game, request: &Request, held: &[Button], step: Option<usiz
     next_frame().await;
 }
 
-/// What a fighter set off or let go of between two of its read-outs
+/// What a fighter set off between two of its read-outs
 /// (`World::fighter_doing`), in words: a punch thrown (a younger punch than
-/// before is a new one), a step taken, and a lean back, a duck, or a block
-/// held or let go, and going down or standing again.
+/// before is a new one), a step taken, and going down or standing again.
 fn moves_between(before: &realistic_physics::Doing, now: &realistic_physics::Doing) -> Vec<String> {
     let mut moves = Vec::new();
     if let Some(punch) = now.punch {
         if before.punch.map_or(true, |was| punch.age < was.age) {
-            let target = if punch.to_body { " to the body" } else { "" };
-            moves.push(format!("throws a {:?}{target}", punch.kind));
+            moves.push(format!("throws a {:?}", punch.kind));
         }
     }
     if let Some(step) = now.step {
         if before.step.map_or(true, |was| step.progress < was.progress) {
             let way = if step.forward { "in" } else { "out" };
-            let catching = if step.catching {
-                ", catching itself"
-            } else {
-                ""
-            };
-            moves.push(format!("steps {way}{catching}"));
+            moves.push(format!("steps {way}"));
         }
     }
-    for (held, was, starts, stops) in [
-        (
-            now.leaning,
-            before.leaning,
-            "leans back",
-            "comes up from leaning back",
-        ),
-        (
-            now.ducking,
-            before.ducking,
-            "ducks",
-            "comes up from the duck",
-        ),
-        (
-            now.blocking,
-            before.blocking,
-            "blocks",
-            "lets go of the block",
-        ),
-        (now.fallen, before.fallen, "goes down", "stands again"),
-    ] {
-        if held != was {
-            moves.push((if held { starts } else { stops }).to_string());
-        }
+    if now.fallen != before.fallen {
+        let how = if now.fallen {
+            "goes down"
+        } else {
+            "stands again"
+        };
+        moves.push(how.to_string());
     }
     moves
 }
@@ -802,28 +728,23 @@ mod tests {
 
     #[test]
     fn a_script_reads_as_its_steps() {
-        let steps = parse(
-            "in1:wait=30:jab1:block1=on:hold=block1:wait=40:block1=off:release:player2:cross2:duck2=on:out2",
-        )
-        .unwrap();
+        let steps =
+            parse("in1:wait=30:jab1:hold=jab1:wait=40:release:player2:cross2:out2").unwrap();
         assert_eq!(
             steps,
             vec![
                 Step::Press(LEFT, Act::StepIn),
                 Step::Wait(30),
                 Step::Press(LEFT, Act::Jab),
-                Step::Hold(LEFT, Hold::Block, true),
-                Step::Show(Button::Hold(LEFT, Hold::Block)),
+                Step::Show(Button::Act(LEFT, Act::Jab)),
                 Step::Wait(40),
-                Step::Hold(LEFT, Hold::Block, false),
                 Step::Release,
                 Step::SecondPlayer,
                 Step::Press(RIGHT, Act::Cross),
-                Step::Hold(RIGHT, Hold::Duck, true),
                 Step::Press(RIGHT, Act::StepOut),
             ]
         );
-        for wrong in ["jump", "wait=soon", "jab1=on", "block1", "hold=nothing"] {
+        for wrong in ["jump", "wait=soon", "jab1=on", "hold=nothing"] {
             assert!(parse(wrong).is_err(), "`{wrong}` read as a step");
         }
     }
@@ -834,11 +755,11 @@ mod tests {
     #[test]
     fn a_replayed_gesture_gives_each_step_its_moves() {
         use realistic_physics::Move;
-        let steps = parse_replay("block2=on:wait=2:jab:step2=out:wait=3:shove=60:wait=1").unwrap();
+        let steps = parse_replay("cross2:wait=2:jab:step2=out:wait=3:shove=60:wait=1").unwrap();
         assert_eq!(
             steps,
             vec![
-                vec![(RIGHT, Move::Block(true))],
+                vec![(RIGHT, Move::Cross)],
                 vec![],
                 vec![(LEFT, Move::Jab), (RIGHT, Move::StepOut)],
                 vec![],
@@ -846,7 +767,7 @@ mod tests {
                 vec![(LEFT, Move::Shoved(60))],
             ]
         );
-        assert!(parse_replay("block2=up").is_err());
+        assert!(parse_replay("step2=up").is_err());
     }
 
     /// An engine gesture plays both fighters: its tool and place are passed
@@ -855,24 +776,23 @@ mod tests {
     #[test]
     fn an_engine_gesture_plays_both_fighters() {
         let steps =
-            parse_gesture("hammer:-1.6,0.92:wait=17:block=on:wait=8:step=out:jab2:back2=off")
-                .unwrap();
+            parse_gesture("hammer:-1.6,0.92:wait=17:cross:wait=8:step=out:jab2:step2=in").unwrap();
         assert_eq!(
             steps,
             vec![
                 Step::SecondPlayer,
                 Step::Wait(17),
-                Step::Hold(LEFT, Hold::Block, true),
+                Step::Press(LEFT, Act::Cross),
                 Step::Wait(8),
                 Step::Press(LEFT, Act::StepOut),
                 Step::Press(RIGHT, Act::Jab),
-                Step::Hold(RIGHT, Hold::Lean, false),
+                Step::Press(RIGHT, Act::StepIn),
             ]
         );
         for wrong in [
             "hammer:-1.6,0.95:shove=60",
             "hammer:-1.6,0.95:jbb",
-            "duck=up",
+            "step=up",
         ] {
             assert!(parse_gesture(wrong).is_err(), "`{wrong}` read as a gesture");
         }

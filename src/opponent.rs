@@ -2,39 +2,34 @@
 //!
 //! It sees only what is on the screen, and a moment late, as a person would:
 //! how far apart the fighters stand, what the other fighter is doing as the
-//! engine shows it (`rp::World::fighter_doing`: a punch on its way, a step, a
-//! lean, a duck, a block), and which punches landed on what
-//! (`rp::World::landed_punches`). It never reads the player's keys. A punch
-//! arrives in about a tenth of a second, faster than anyone reacts (about a
-//! quarter of a second; boxers dodge by reading the body before a punch
-//! sets off), so like a boxer it defends by reading what comes before one:
-//! it covers up, leans back, steps out, or meets the other with a jab as
-//! the other steps in; covers up after it is hit, and the more the other
-//! has been punching; and blocks the second punch of a pair, high against
-//! punches to the head and low against punches to the body. It counters
-//! while the other's arm comes back, punches more into a lowered guard,
-//! goes to the body about one punch in four, and mostly against a high
-//! guard, follows a fighter who steps back out of reach, and makes room
-//! when crowded.
+//! engine shows it (`rp::World::fighter_doing`: a punch on its way, a step),
+//! and which punches landed on it (`rp::World::landed_punches`). It never
+//! reads the player's keys. A punch arrives in about a tenth of a second,
+//! faster than anyone reacts (about a quarter of a second; boxers dodge by
+//! reading the body before a punch sets off), so like a boxer it answers what
+//! comes before one: as the other steps in it holds off, steps out, or meets
+//! it with a jab. It holds off, makes room, or fires back after it is hit,
+//! and holds off more the more the other has been punching. It counters while
+//! the other's arm comes back, feints now and then, follows a fighter who
+//! steps back out of reach, and makes room when crowded.
 //!
 //! Punching tires a fighter's arms (the engine's `fatigue.rs`), and it fights
 //! as a boxer does with that: it paces itself, waiting longer between its
 //! punches and countering less the more tired it is; against a fresh fighter
-//! throwing punch after punch it makes room out of reach, or covers up where
+//! throwing punch after punch it makes room out of reach, or holds off where
 //! there is none, and lets the other punch itself out, as boxers make a
 //! swarmer miss; and it goes after a fighter whose bar shows it tired,
 //! punching and countering more, and stepping in on a tired fighter's
-//! flurry to pick its punches. It counters a flurry now and then from behind
-//! its guard, not every punch of it, which tired it as much as the fighter
-//! flurrying. Its levels differ in how often they do.
+//! flurry to pick its punches. It counters a flurry now and then, not every
+//! punch of it, which tired it as much as the fighter flurrying. Its levels
+//! differ in how often they do.
 //!
 //! It is built as simple fighting-game opponents are: a few rules, each
 //! picking a move at random by weights, everything it reacts to seen
 //! through a delay drawn afresh for each thing it notices (Shadow Fight 3's
 //! bots pause before each choice; Street Fighter 6's opponent is made to
 //! fumble as a person does). Its mistakes are those a person makes: it
-//! notices late or not at all, picks the wrong answer, drops its guard to
-//! punch, and cannot cover up while its own punch is out. Its three levels
+//! notices late or not at all, and picks the wrong answer. Its three levels
 //! differ in how late it sees, how often it notices, and how often it
 //! picks well, so it can be beaten.
 //!
@@ -46,7 +41,7 @@ use std::collections::VecDeque;
 
 use realistic_physics as rp;
 
-use crate::controls::{Act, Hold};
+use crate::controls::Act;
 
 /// How hard the opponent is to beat, chosen before a fight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,8 +96,8 @@ impl Level {
                 notice: 0.55,
                 read_step: 0.45,
                 counter: 0.30,
-                cover_up: 0.35,
-                guard: 0.12,
+                hold_off: 0.35,
+                idle: 0.12,
                 attack_gap: (1.0, 2.2),
                 combo: 0.10,
                 counter_gap: (1.6, 3.0),
@@ -114,8 +109,8 @@ impl Level {
                 notice: 0.75,
                 read_step: 0.70,
                 counter: 0.55,
-                cover_up: 0.55,
-                guard: 0.25,
+                hold_off: 0.55,
+                idle: 0.25,
                 attack_gap: (0.9, 2.0),
                 combo: 0.25,
                 counter_gap: (1.1, 2.0),
@@ -127,8 +122,8 @@ impl Level {
                 notice: 0.90,
                 read_step: 0.85,
                 counter: 0.75,
-                cover_up: 0.75,
-                guard: 0.40,
+                hold_off: 0.75,
+                idle: 0.40,
                 attack_gap: (0.4, 1.1),
                 combo: 0.40,
                 counter_gap: (0.8, 1.4),
@@ -152,70 +147,42 @@ struct Traits {
     read_step: f64,
     /// The chance it counters a punch that came back.
     counter: f64,
-    /// The chance it covers up after it is hit, or against the second
-    /// punch of a pair.
-    cover_up: f64,
-    /// The chance that, with nothing else to do in reach, it keeps its
-    /// guard closed for a while.
-    guard: f64,
+    /// The chance it holds off after it is hit, or against the second punch
+    /// of a pair.
+    hold_off: f64,
+    /// The chance that, with nothing else to do in reach, it holds off for a
+    /// while.
+    idle: f64,
     /// How long it waits between punches of its own in reach.
     attack_gap: (f64, f64),
     /// The chance a punch of its own is a jab with a cross behind it.
     combo: f64,
     /// How long it waits after a counter before it counters again, the
     /// shortest and the longest, in seconds: a boxer answers a flurry with a
-    /// counter now and then from behind the guard, not with one for each
-    /// punch.
+    /// counter now and then, not with one for each punch.
     counter_gap: (f64, f64),
     /// The chance it answers a fresh fighter's flurry by making room out
-    /// of its reach, or covering up, and letting it punch itself out.
+    /// of its reach, or holding off, and letting it punch itself out.
     outlast: f64,
     /// How hard it goes after a tired fighter: how much shorter its waits
     /// between punches get, and how much likelier its counters.
     press: f64,
 }
 
-/// What the opponent knows of the fighters' bodies, by who moves them: the
-/// distances they fight at, in body heights between their hips, and how
-/// their arms tire.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Fighters {
-    /// Farther apart than this, punches fall short.
-    pub reach: f64,
-    /// Nearer than this it has little room, and makes room more often.
-    pub close: f64,
-    /// How much of its arms' strength the other fighter has lost, as its bar
-    /// shows, from which on the opponent goes after it.
-    pub tired: f64,
-}
-
-/// The hand-written fighters': punches reach one step in from where the
-/// fighters start (0.78).
-pub const BY_HAND: Fighters = Fighters {
-    reach: 0.70,
-    close: 0.56,
-    tired: 0.15,
-};
-/// Those of the fighters the engine's movement AI moves, whose punches reach
-/// less far: from 0.60 on hardly one in five landed, and by the hand-written
-/// fighters' distances most of its punches fell short of a fighter who stood
-/// still (2026-12-21). Their arms tire half as fast (the engine's
-/// `training::as_the_ais_learned`), so half the loss tells of as many
-/// punches: by the hand-written fighters' share it waited twice as long for
-/// a fighter punching without a stop to tire, and its own hard punches on
-/// one fell by a third (2026-12-22).
-pub const BY_AI: Fighters = Fighters {
-    reach: 0.60,
-    close: 0.48,
-    tired: 0.075,
-};
+/// Farther apart than this, in body heights between their hips, the fighters'
+/// punches fall short: from here on hardly one in five landed (2026-12-21).
+pub const REACH: f64 = 0.60;
+/// Nearer than this it has little room, and makes room more often.
+pub const CLOSE: f64 = 0.48;
 /// Nearer than this the two stand chest to chest, and it backs out at once,
-/// within `CROWDED_SECONDS` on average: hand-written fighters never step so
-/// near (the engine's `mover::NEAREST_STAND`, 0.50), but nothing holds those
-/// the engine's movement AI moves to any distance, and with the rule for
-/// `Fighters::close` alone they stood pressed together 42% of the time (2026-12-21).
+/// within `CROWDED_SECONDS` on average: nothing else holds the fighters to
+/// any distance, and with the rule for `CLOSE` alone they stood pressed
+/// together 42% of the time (2026-12-21).
 pub const CROWDED: f64 = 0.42;
 const CROWDED_SECONDS: f64 = 0.25;
+/// How much of its arms' strength the other fighter has lost, as its bar
+/// shows, from which on the opponent goes after it.
+const TIRED: f64 = 0.075;
 
 /// How many steps of what it saw it remembers: more than its slowest
 /// reaction.
@@ -225,25 +192,11 @@ const STEP_SECONDS: f64 = 1.0 / 60.0;
 /// How long the other fighter's punching stays on its mind, in seconds:
 /// each punch it saw counts one, fading to nothing over this long.
 const PRESSURE_SECONDS: f64 = 3.0;
-/// How much of its own punches go to the body, against a guard that is not
-/// up high, and against one that is: professional boxers land about 23% of
-/// their punches to the body (CompuBox), and a high guard leaves it open.
-const BODY_SHARE: f64 = 0.25;
-const BODY_SHARE_INTO_HIGH_GUARD: f64 = 0.7;
-/// The farthest apart it throws a punch to the body from, in body heights
-/// between the fighters' hips: a body punch thrown ducking reaches less far,
-/// and from 0.60 on its jabs fell short.
-const BODY_REACH: f64 = 0.58;
-/// How long it stays down after a punch to the body, in seconds: through
-/// the punch's way out and back.
-const CROUCH_SECONDS: f64 = 0.4;
-/// How far into its duck it is, from 0 to 1, before it throws a punch to the
-/// body: it drops level first, as a player holding duck does. Thrown as the
-/// duck began, from near standing height, its punches went down onto a
-/// blocking fighter's low elbows.
-const CROUCHED: f64 = 0.5;
-/// How long a punch to the body may wait for it to get down, in seconds.
-const CROUCH_PATIENCE_SECONDS: f64 = 0.4;
+/// How often it only feints as its time to punch comes: it throws nothing for
+/// so many seconds, and from farther than `FEINT_REACH` it steps in first.
+const FEINT_SHARE: f64 = 0.25;
+const FEINT_SECONDS: f64 = 0.4;
+const FEINT_REACH: f64 = 0.58;
 
 /// How long it keeps the other fighter's punches in mind to tell a flurry,
 /// in seconds, and how many set off in that long make one: two a second,
@@ -255,20 +208,19 @@ const FLURRY_PUNCHES: usize = 4;
 /// before stepping in to pick its punches, in seconds: longer at lower
 /// levels, which press less.
 const PICK_SECONDS: f64 = 1.5;
-/// When the punch it steps in with is thrown, in seconds after the step
-/// sets off: once the step is done (the engine's step takes 0.42 s), since
-/// a punch stacked on a step can tip a fighter over.
+/// When the punch it steps in with is thrown, in seconds after the step is
+/// asked for: as the step ends (the AI's takes about 0.6 s).
 const PICK_PUNCH_SECONDS: (f64, f64) = (0.45, 0.55);
 /// How much longer it waits between its own punches for each whole share of
 /// its own arms' strength lost: tired by a fifth, twice as long.
 const PACING: f64 = 5.0;
 
 /// How long a move it decided on may wait while it is busy (its own punch
-/// still out, a step under way, or still leaning or ducked) before it gives
-/// the move up, in seconds.
+/// still out, or a step under way) before it gives the move up, in seconds.
 const PATIENCE_SECONDS: f64 = 0.25;
-/// When the cross of a jab and a cross follows the jab, in seconds: once the
-/// jab is back (0.33 s), since a fighter throws no punch while one is out.
+/// When the cross of a jab and a cross follows the jab, in seconds: no
+/// sooner than the jab is back, since a fighter throws no punch while one is
+/// out.
 const COMBO_CROSS: (f64, f64) = (0.34, 0.42);
 
 /// What the opponent sees of the fight on a step: what was on the screen,
@@ -279,12 +231,8 @@ pub struct Sight {
     pub apart: f64,
     /// What the other fighter is doing.
     pub them: rp::Doing,
-    /// A punch of the other's landed on it clean, on its head or body, or
-    /// on its arms.
+    /// A punch of the other's landed on it, on its head or body.
     pub hit: bool,
-    pub blocked: bool,
-    /// The clean punch that landed on it went to its body.
-    pub hit_body: bool,
     /// How much of its arms' strength the other fighter has lost to tiring,
     /// from 0 fresh, as the bar under its tag shows it.
     pub their_tiredness: f64,
@@ -303,48 +251,14 @@ pub struct Itself {
     pub tiredness: f64,
 }
 
-/// What the opponent does on a step.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Wish {
-    /// A move it makes now.
-    pub act: Option<Act>,
-    /// What it holds, in [`Hold::ALL`]'s order.
-    pub holds: [bool; 3],
-}
-
-/// What it holds for a while: its guard high in front of its face (a
-/// block), low over its body (a block while ducking), or a lean back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Guard {
-    High,
-    Low,
-    Lean,
-}
-
-impl Guard {
-    /// The moves it holds, in [`Hold::ALL`]'s order.
-    fn holds(self) -> [bool; 3] {
-        let mut holds = [false; 3];
-        match self {
-            Guard::High => holds[Hold::Block.index()] = true,
-            Guard::Low => {
-                holds[Hold::Block.index()] = true;
-                holds[Hold::Duck.index()] = true;
-            }
-            Guard::Lean => holds[Hold::Lean.index()] = true,
-        }
-        holds
-    }
-}
-
 /// Something it has decided to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Planned {
     Act(Act),
-    /// A punch to the body: thrown while it ducks.
-    Body(Act),
-    /// Holds a guard for so many seconds.
-    Guard(Guard, f64),
+    /// Throws nothing for so many seconds, watching the other fighter.
+    HoldOff(f64),
+    /// Shows a punch and throws none.
+    Feint,
 }
 
 /// A move it has decided on: in how many seconds it is due, and how long it
@@ -361,7 +275,6 @@ struct Decided {
 pub struct Opponent {
     level: Level,
     traits: Traits,
-    fighters: Fighters,
     /// The state of its random draws (xorshift64*, Vigna 2016), never zero.
     state: u64,
     /// What it saw on each of the last steps, the newest last, and how many
@@ -375,18 +288,15 @@ pub struct Opponent {
     late: usize,
     /// What it has decided to do.
     plan: Vec<Decided>,
-    /// The guard it holds, and for how many seconds more.
-    holding: Option<(Guard, f64)>,
-    /// Seconds it stays down for a punch to the body.
-    crouch: f64,
+    /// For how many seconds more it holds off, throwing nothing.
+    holding_off: f64,
     /// Seconds until it attacks on its own, in reach.
     attack_in: f64,
-    /// Seconds until it may next decide to keep its guard up.
-    guard_in: f64,
+    /// Seconds until it may next hold off with nothing else to do.
+    idle_in: f64,
     /// How much the other fighter has punched lately, a punch counting one
-    /// and fading, and how much of that went to the body.
+    /// and fading.
     pressure: f64,
-    body_pressure: f64,
     /// Seconds since the fight began, and when it saw each of the other
     /// fighter's last punches set off, within `FLURRY_SECONDS`.
     clock: f64,
@@ -405,7 +315,6 @@ impl Opponent {
         let mut opponent = Opponent {
             level,
             traits: level.traits(),
-            fighters: BY_HAND,
             state: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
             seen: VecDeque::with_capacity(MEMORY),
             steps: 0,
@@ -413,12 +322,10 @@ impl Opponent {
             last: Sight::default(),
             late: 0,
             plan: Vec::new(),
-            holding: None,
-            crouch: 0.0,
+            holding_off: 0.0,
             attack_in: 0.0,
-            guard_in: 0.0,
+            idle_in: 0.0,
             pressure: 0.0,
-            body_pressure: 0.0,
             clock: 0.0,
             punches_seen: VecDeque::new(),
             outlasting: false,
@@ -433,11 +340,6 @@ impl Opponent {
         self.level
     }
 
-    /// It, fighting with `fighters`.
-    pub fn with(self, fighters: Fighters) -> Opponent {
-        Opponent { fighters, ..self }
-    }
-
     /// A fresh round: it comes out of its corner with nothing on its mind,
     /// what it saw and decided before the rest forgotten.
     pub fn new_round(&mut self) {
@@ -446,22 +348,20 @@ impl Opponent {
         self.taken = 0;
         self.last = Sight::default();
         self.plan.clear();
-        self.holding = None;
-        self.crouch = 0.0;
+        self.holding_off = 0.0;
         self.pressure = 0.0;
-        self.body_pressure = 0.0;
         self.punches_seen.clear();
         self.outlasting = false;
         self.next_counter = 0.0;
         self.attack_in = self.between(self.traits.attack_gap);
-        self.guard_in = 0.0;
+        self.idle_in = 0.0;
     }
 
     /// Lets `dt` seconds pass with `sight` on the screen and itself as
-    /// `me` is, and says what it does now.
-    pub fn tick(&mut self, dt: f64, sight: Sight, me: Itself) -> Wish {
+    /// `me` is, and says what move it makes now, if any.
+    pub fn tick(&mut self, dt: f64, sight: Sight, me: Itself) -> Option<Act> {
         if self.level == Level::Dummy {
-            return Wish::default();
+            return None;
         }
         if self.seen.len() == MEMORY {
             self.seen.pop_front();
@@ -469,7 +369,6 @@ impl Opponent {
         self.seen.push_back(sight);
         self.steps += 1;
         self.pressure = (self.pressure - dt / PRESSURE_SECONDS).max(0.0);
-        self.body_pressure = (self.body_pressure - dt / PRESSURE_SECONDS).max(0.0);
         self.clock += dt;
         while self
             .punches_seen
@@ -513,55 +412,43 @@ impl Opponent {
         let step_began = |forward: bool| {
             now.them.step.is_some_and(|step| {
                 step.forward == forward
-                    && !step.catching
                     && then
                         .them
                         .step
                         .is_none_or(|was| was.forward != forward || step.progress < was.progress)
             })
         };
-        let in_reach = now.apart <= self.fighters.reach;
-        let to_body = now.them.punch.is_some_and(|punch| punch.to_body);
+        let in_reach = now.apart <= REACH;
         if their_punch {
             self.pressure += 1.0;
-            if to_body {
-                self.body_pressure += 1.0;
-            }
             self.punches_seen.push_back(self.clock);
         }
         // A flurry over, there is nothing more to wait out.
         if self.outlasting && !self.flurrying() {
             self.outlasting = false;
         }
-        // The other fighter dropping its level, as it does before a punch
-        // to the body (and to duck under one).
-        let dropped = now.them.ducking && !then.them.ducking;
         // A fresh fighter throwing punch after punch: it weathers the storm,
-        // making room or covering up, and throws nothing into it; once the
+        // making room or holding off, and throws nothing into it; once the
         // fighter has tired, it counters, as it does at once against one that
         // never tires: waited out, that one's flurry has no end.
-        let storm = self.flurrying() && now.their_tiredness < self.fighters.tired && !now.tireless;
+        let storm = self.flurrying() && now.their_tiredness < TIRED && !now.tireless;
         if now.hit && self.notices() {
-            self.hit_me(me, now.hit_body, storm);
+            self.hit_me(me, storm);
         } else if their_punch && in_reach && self.notices() {
             if storm && self.chance(self.traits.outlast) {
-                self.outlast(me, to_body);
+                self.outlast(me);
             } else if !storm && self.counter(now, me) {
-                // Too late for this punch: it punches back into the guard
-                // the punch opened.
+                // Too late for this punch: it punches back while that arm is
+                // out.
             } else if self.flurrying() {
-                // Behind its guard between counters while a flurry lasts.
-                if self.chance(self.traits.cover_up) {
-                    self.cover(to_body, 0.5, 0.9);
+                // It holds off between counters while a flurry lasts.
+                if self.chance(self.traits.hold_off) {
+                    self.hold_off(0.5, 0.9);
                 }
-            } else if self.chance(self.traits.cover_up * 0.6) {
-                // Or it covers up against the next, low against a punch to
-                // the body.
-                self.cover(to_body, 0.35, 0.6);
+            } else if self.chance(self.traits.hold_off * 0.6) {
+                // Or it lets the next one go by.
+                self.hold_off(0.35, 0.6);
             }
-        } else if dropped && in_reach && self.notices() && self.chance(self.traits.read_step * 0.5)
-        {
-            self.cover(true, 0.4, 0.7);
         } else if came_back && in_reach && self.notices() && self.chance(0.5) {
             // A punch it saw too late to answer as it came: one more chance
             // as it comes back.
@@ -572,42 +459,38 @@ impl Opponent {
         }
         if step_began(false) && self.notices() {
             // It follows a fighter who steps back out of its reach.
-            if now.apart + 0.13 > self.fighters.reach && self.chance(0.8) {
+            if now.apart + 0.13 > REACH && self.chance(0.8) {
                 let wait = self.between((0.05, 0.25));
                 self.decide(wait, Planned::Act(Act::StepIn));
             }
         }
     }
 
-    /// It was hit clean, to the body or the head: it covers up where it
-    /// was hit, makes room, or fires back; in a fresh fighter's `storm` of
-    /// punches it fires nothing back, and covers up instead.
-    fn hit_me(&mut self, me: Itself, body: bool, storm: bool) {
+    /// It was hit: it holds off, makes room, or fires back; in a fresh
+    /// fighter's `storm` of punches it fires nothing back, and holds off
+    /// instead.
+    fn hit_me(&mut self, me: Itself, storm: bool) {
         let draw = self.unit();
-        let cover = if storm { 0.8 } else { self.traits.cover_up };
-        if draw < cover {
-            self.cover(body, 0.5, 0.9);
-        } else if draw < cover + 0.2 && me.room_behind {
+        let holds_off = if storm { 0.8 } else { self.traits.hold_off };
+        if draw < holds_off {
+            self.hold_off(0.5, 0.9);
+        } else if draw < holds_off + 0.2 && me.room_behind {
             self.forget_plan();
             self.decide(0.0, Planned::Act(Act::StepOut));
-        } else if draw < cover + 0.35 && !storm {
+        } else if draw < holds_off + 0.35 && !storm {
             self.forget_plan();
             let punch = self.pick_punch();
             self.decide(0.0, Planned::Act(punch));
         }
     }
 
-    /// The other fighter steps in: it covers up, leans back, makes room,
-    /// or meets it with a jab.
+    /// The other fighter steps in: it holds off, a longer or a shorter while,
+    /// makes room, or meets it with a jab.
     fn read_step_in(&mut self, me: Itself) {
         let choices: &[(u32, u8)] = &[(40, 0), (15, 1), (20, 2), (25, 3)];
         match self.weighted(choices) {
-            0 => self.cover(false, 0.5, 0.8),
-            1 => {
-                self.forget_plan();
-                let seconds = self.between((0.35, 0.55));
-                self.decide(0.0, Planned::Guard(Guard::Lean, seconds));
-            }
+            0 => self.hold_off(0.5, 0.8),
+            1 => self.hold_off(0.35, 0.55),
             2 if me.room_behind => {
                 self.forget_plan();
                 self.decide(0.0, Planned::Act(Act::StepOut));
@@ -619,23 +502,16 @@ impl Opponent {
         }
     }
 
-    /// The other fighter punched, opening its guard until the punch is
-    /// back: it punches into the opening, letting go of its own guard to,
+    /// The other fighter punched: it punches back before that arm is home,
     /// at its level's chance. Whether it does.
     fn counter(&mut self, now: Sight, me: Itself) -> bool {
         if self.clock < self.next_counter {
             return false;
         }
-        let chance = if now.them.guarded {
-            self.traits.counter * 0.4
-        } else {
-            self.traits.counter
-        };
         // Less the more tired it is, and more against a tired fighter.
-        let chance = chance
+        let chance = self.traits.counter
             * (1.0 - 2.0 * me.tiredness).max(0.3)
-            * (1.0
-                + 0.5 * self.traits.press * (now.their_tiredness / self.fighters.tired).min(1.0));
+            * (1.0 + 0.5 * self.traits.press * (now.their_tiredness / TIRED).min(1.0));
         let chance = chance.min(0.95);
         if !self.chance(chance) {
             return false;
@@ -659,14 +535,14 @@ impl Opponent {
 
     /// It lets the fighter flurrying punch itself out: it steps back out of
     /// its reach and stays out while the flurry lasts, or with no room
-    /// behind it covers up, low against punches to the body.
-    fn outlast(&mut self, me: Itself, low: bool) {
+    /// behind it holds off.
+    fn outlast(&mut self, me: Itself) {
         if me.room_behind {
             self.forget_plan();
             self.decide(0.0, Planned::Act(Act::StepOut));
             self.outlasting = true;
         } else {
-            self.cover(low, 0.6, 1.0);
+            self.hold_off(0.6, 1.0);
         }
     }
 
@@ -675,37 +551,26 @@ impl Opponent {
     /// shorter against a tired fighter, at its level's `press`.
     fn pace(&self, me: Itself, seen: Sight) -> f64 {
         let resting = 1.0 + PACING * me.tiredness;
-        let pressing =
-            1.0 - 0.5 * self.traits.press * (seen.their_tiredness / self.fighters.tired).min(1.0);
+        let pressing = 1.0 - 0.5 * self.traits.press * (seen.their_tiredness / TIRED).min(1.0);
         resting * pressing
     }
 
-    /// Covers up behind its forearms, low over its body or high in front of
-    /// its face, for between `shortest` and `longest` seconds.
-    fn cover(&mut self, low: bool, shortest: f64, longest: f64) {
+    /// Holds off for between `shortest` and `longest` seconds.
+    fn hold_off(&mut self, shortest: f64, longest: f64) {
         self.forget_plan();
         let seconds = self.between((shortest, longest));
-        let guard = if low { Guard::Low } else { Guard::High };
-        self.decide(0.0, Planned::Guard(guard, seconds));
+        self.decide(0.0, Planned::HoldOff(seconds));
     }
 
-    /// What it does this step: what it decided that is due, or, with
+    /// The move it makes this step: what it decided that is due, or, with
     /// nothing to do, what its place in the fight asks.
-    fn act(&mut self, dt: f64, me: Itself) -> Wish {
-        let mut wish = Wish::default();
+    fn act(&mut self, dt: f64, me: Itself) -> Option<Act> {
         if me.doing.fallen {
-            self.holding = None;
-            self.crouch = 0.0;
+            self.holding_off = 0.0;
             self.plan.clear();
-            return wish;
+            return None;
         }
-        if let Some((_, left)) = &mut self.holding {
-            *left -= dt;
-            if *left <= 0.0 {
-                self.holding = None;
-            }
-        }
-        self.crouch = (self.crouch - dt).max(0.0);
+        self.holding_off = (self.holding_off - dt).max(0.0);
         for decided in &mut self.plan {
             if decided.wait > 0.0 {
                 decided.wait -= dt;
@@ -714,53 +579,36 @@ impl Opponent {
             }
         }
         self.plan.retain(|decided| decided.patience > 0.0);
+        let mut made = None;
         let due = self.plan.iter().position(|decided| decided.wait <= 0.0);
         if let Some(due) = due {
-            let planned = self.plan[due].planned;
-            match planned {
-                Planned::Guard(guard, seconds) => {
+            match self.plan[due].planned {
+                Planned::HoldOff(seconds) => {
                     self.plan.remove(due);
-                    self.holding = Some((guard, seconds));
+                    self.holding_off = seconds;
                 }
                 Planned::Act(act) => {
-                    // A punch or a step lets go of what it held: it drops
-                    // its guard to punch, and comes upright before it steps
-                    // and out of a crouch to punch, so that after a jab to
-                    // the body the cross goes up to the head.
-                    self.holding = None;
-                    self.crouch = 0.0;
+                    self.holding_off = 0.0;
                     if free_to(act, me.doing) {
                         self.plan.remove(due);
-                        wish.act = Some(act);
+                        made = Some(act);
                     }
                 }
-                Planned::Body(act) => {
-                    // Down first, then the punch, the duck held through it.
-                    self.holding = None;
-                    self.crouch = self.crouch.max(CROUCH_SECONDS);
-                    if me.doing.duck >= CROUCHED && free_to(act, me.doing) {
-                        self.plan.remove(due);
-                        wish.act = Some(act);
-                    }
-                }
+                // Nothing goes out, and nothing decided after it, until its
+                // patience runs out.
+                Planned::Feint => {}
             }
-        } else if self.holding.is_none() && self.plan.is_empty() {
-            wish.act = self.on_its_own(dt, me);
-        }
-        if let Some((guard, _)) = self.holding {
-            wish.holds = guard.holds();
-        }
-        if self.crouch > 0.0 {
-            wish.holds[Hold::Duck.index()] = true;
+        } else if self.holding_off == 0.0 && self.plan.is_empty() {
+            made = self.on_its_own(dt, me);
         }
         self.attack_in -= dt;
-        self.guard_in -= dt;
-        wish
+        self.idle_in -= dt;
+        made
     }
 
     /// With nothing decided: out of reach it comes in; in reach it punches
-    /// when its time comes, more readily into a lowered guard, keeps its
-    /// own guard up for a while now and then, and makes room when crowded.
+    /// or feints when its time comes, holds off for a while now and then,
+    /// and makes room when crowded.
     fn on_its_own(&mut self, dt: f64, me: Itself) -> Option<Act> {
         let seen = self.last;
         // Nothing seen yet, as a round begins, it does nothing: what it last
@@ -772,12 +620,12 @@ impl Opponent {
         if me.doing.step.is_some() || me.doing.punch.is_some() {
             return None;
         }
-        if seen.apart > self.fighters.reach {
+        if seen.apart > REACH {
             // Out of a flurry's reach, it waits for the flurry to end, or,
             // once the fighter throwing it has tired, steps in now and then
             // to pick its punches, at its level's `press`.
             if self.outlasting {
-                let picks = seen.their_tiredness >= self.fighters.tired
+                let picks = seen.their_tiredness >= TIRED
                     && self.chance(dt * self.traits.press / PICK_SECONDS);
                 if picks {
                     // In with a punch, thrown once the step is done.
@@ -795,17 +643,14 @@ impl Opponent {
         } else {
             2.5
         };
-        if seen.apart < self.fighters.close && me.room_behind && self.chance(dt / make_room) {
+        if seen.apart < CLOSE && me.room_behind && self.chance(dt / make_room) {
             return Some(Act::StepOut);
         }
-        if self.guard_in <= 0.0 {
-            self.guard_in = self.between((0.6, 1.4));
-            let guard = (self.traits.guard + 0.08 * self.pressure).min(0.8);
-            if self.chance(guard) {
-                let seconds = self.between((0.5, 1.2));
-                // Low as often as the other's punches lately went low.
-                let low = self.pressure > 0.0 && self.chance(self.body_pressure / self.pressure);
-                self.holding = Some((if low { Guard::Low } else { Guard::High }, seconds));
+        if self.idle_in <= 0.0 {
+            self.idle_in = self.between((0.6, 1.4));
+            let idle = (self.traits.idle + 0.08 * self.pressure).min(0.8);
+            if self.chance(idle) {
+                self.holding_off = self.between((0.5, 1.2));
                 return None;
             }
         }
@@ -813,42 +658,23 @@ impl Opponent {
             return None;
         }
         self.attack_in = self.between(self.traits.attack_gap) * self.pace(me, seen);
-        // To the body about one punch in four, and mostly into a high guard,
-        // which leaves the body open; from near enough, as a body punch from
-        // a duck reaches less far than one at the head.
-        let high_guard = seen.them.guarded && !seen.them.guard_low;
-        let body = !seen.them.guard_low
-            && self.chance(if high_guard {
-                BODY_SHARE_INTO_HIGH_GUARD
-            } else {
-                BODY_SHARE
-            });
-        if body && seen.apart > BODY_REACH {
-            // Nearer first, the punch to the body after the step.
+        let feint = self.chance(FEINT_SHARE);
+        if feint && seen.apart > FEINT_REACH {
+            // Nearer first, the feint after the step.
             let wait = self.between((0.6, 0.75));
-            self.decide(wait, Planned::Body(Act::Cross));
+            self.decide(wait, Planned::Feint);
             return Some(Act::StepIn);
-        }
-        // A punch at the head into a closed guard often waits for the guard
-        // to open.
-        if !body && seen.them.guarded && self.chance(0.5) {
-            return None;
         }
         let punch = self.pick_punch();
         if punch == Act::Jab && self.chance(self.traits.combo) {
-            // A jab and a cross; after a jab to the body, the cross goes up
-            // to the head the jab brought the guard down from.
+            // A jab and a cross; behind a feinted jab, the cross alone.
             let wait = self.between(COMBO_CROSS);
             self.decide(wait, Planned::Act(Act::Cross));
         }
-        if body {
-            // Planned, so that the duck is held on the step it goes.
-            self.decide(0.0, Planned::Body(punch));
+        if feint {
+            self.decide(0.0, Planned::Feint);
             return None;
         }
-        // At the head: up out of the crouch of a punch to the body before,
-        // which would have sent this one to the body too.
-        self.crouch = 0.0;
         Some(punch)
     }
 
@@ -864,7 +690,7 @@ impl Opponent {
     /// Decides to do `planned` in `wait` seconds.
     fn decide(&mut self, wait: f64, planned: Planned) {
         let patience = match planned {
-            Planned::Body(_) => CROUCH_PATIENCE_SECONDS,
+            Planned::Feint => FEINT_SECONDS,
             _ => PATIENCE_SECONDS,
         };
         self.plan.push(Decided {
@@ -874,11 +700,10 @@ impl Opponent {
         });
     }
 
-    /// Lets go of what it had decided and of what it holds, for something
-    /// that matters more now.
+    /// Lets go of what it had decided, for something that matters more now.
     fn forget_plan(&mut self) {
         self.plan.clear();
-        self.holding = None;
+        self.holding_off = 0.0;
     }
 
     /// Whether it takes in something it could react to, and if it does,
@@ -927,13 +752,11 @@ impl Opponent {
 }
 
 /// Whether a fighter doing `doing` can make `act` now: no punch while its
-/// own is still out, which the engine would not throw, and no step during
-/// another or while it still leans or ducks. Stepping with moves stacked on
-/// it can tip a fighter over (the engine's random fight 23).
+/// own is still out, and no step during another.
 fn free_to(act: Act, doing: rp::Doing) -> bool {
     match act {
         Act::Jab | Act::Cross => doing.punch.is_none(),
-        Act::StepIn | Act::StepOut => doing.step.is_none() && doing.lean < 0.2 && doing.duck < 0.2,
+        Act::StepIn | Act::StepOut => doing.step.is_none(),
     }
 }
 
@@ -958,12 +781,9 @@ mod tests {
             them: rp::Doing {
                 punch: Some(rp::Punching {
                     kind: rp::PunchKind::Jab,
-                    to_body: false,
                     age,
-                    out_seconds: 0.11,
                     going_out: age < 0.11,
                     landed: false,
-                    reach: (age / 0.11).min(1.0),
                 }),
                 ..rp::Doing::default()
             },
@@ -974,33 +794,21 @@ mod tests {
     /// Everything an opponent of `level` with `seed` does over the sights
     /// `sights`, a step each, its own fighter standing free with room
     /// behind it.
-    fn watch(level: Level, seed: u64, sights: &[Sight]) -> Vec<Wish> {
+    fn watch(level: Level, seed: u64, sights: &[Sight]) -> Vec<Option<Act>> {
         let mut opponent = Opponent::new(level, seed);
-        let mut me = Itself {
+        let me = Itself {
             doing: rp::Doing::default(),
             room_behind: true,
             tiredness: 0.0,
         };
         sights
             .iter()
-            .map(|&sight| {
-                let wish = opponent.tick(DT, sight, me);
-                // Its own body ducks as it holds duck, most of the way in
-                // about a sixth of a second, and comes up as it lets go.
-                let ducking = wish.holds[Hold::Duck.index()];
-                me.doing.ducking = ducking;
-                me.doing.duck = if ducking {
-                    (me.doing.duck + DT / 0.15).min(1.0)
-                } else {
-                    (me.doing.duck - DT / 0.15).max(0.0)
-                };
-                wish
-            })
+            .map(|&sight| opponent.tick(DT, sight, me))
             .collect()
     }
 
-    fn acts(wishes: &[Wish]) -> Vec<Act> {
-        wishes.iter().filter_map(|wish| wish.act).collect()
+    fn acts(made: &[Option<Act>]) -> Vec<Act> {
+        made.iter().copied().flatten().collect()
     }
 
     /// The other fighter `apart`, throwing a jab every `every` seconds for
@@ -1026,8 +834,7 @@ mod tests {
         let room = |level: Level| {
             (1..=8)
                 .map(|seed| {
-                    let wishes = watch(level, seed, &flurry(0.62, 0.4, 6.0));
-                    acts(&wishes)
+                    acts(&watch(level, seed, &flurry(0.55, 0.4, 6.0)))
                         .iter()
                         .filter(|&&act| act == Act::StepOut)
                         .count()
@@ -1066,7 +873,7 @@ mod tests {
     }
 
     /// The dummy only stands there: whatever the other fighter does, near or
-    /// far, and however often it is hit, it makes no move and holds nothing.
+    /// far, and however often it is hit, it makes no move.
     #[test]
     fn the_dummy_does_nothing() {
         let mut sights = vec![standing(0.78); 120];
@@ -1075,8 +882,8 @@ mod tests {
         for sight in sights.iter_mut().step_by(24) {
             sight.hit = true;
         }
-        let wishes = watch(Level::Dummy, 3, &sights);
-        assert!(wishes.iter().all(|&wish| wish == Wish::default()));
+        let made = watch(Level::Dummy, 3, &sights);
+        assert!(made.iter().all(Option::is_none));
     }
 
     /// The levels go round, the dummy after the hardest, and the page's
@@ -1094,7 +901,7 @@ mod tests {
     /// different for another.
     #[test]
     fn it_does_the_same_for_the_same_seed() {
-        let sights = vec![standing(0.65); 60 * 60];
+        let sights = vec![standing(0.55); 60 * 60];
         assert_eq!(
             watch(Level::Normal, 7, &sights),
             watch(Level::Normal, 7, &sights)
@@ -1111,10 +918,10 @@ mod tests {
     #[test]
     fn it_sees_a_punch_no_sooner_than_a_person_would() {
         let at = 120;
-        let calm = vec![standing(0.62); 240];
+        let calm = vec![standing(0.55); 240];
         let mut punched = calm.clone();
         for (step, sight) in punched.iter_mut().enumerate().skip(at).take(20) {
-            *sight = punching(0.62, (step - at) as f64 * DT);
+            *sight = punching(0.55, (step - at) as f64 * DT);
         }
         for level in Level::FIGHTING {
             let quickest = (level.traits().reaction.0 / DT).round() as usize;
@@ -1139,59 +946,30 @@ mod tests {
     }
 
     /// Out of reach it only comes in: it throws no punch that would fall
-    /// short, and holds nothing.
+    /// short.
     #[test]
     fn out_of_reach_it_steps_in() {
-        let wishes = watch(Level::Normal, 3, &vec![standing(0.78); 30 * 60]);
-        let acts = acts(&wishes);
+        let acts = acts(&watch(Level::Normal, 3, &vec![standing(0.78); 30 * 60]));
         assert!(!acts.is_empty(), "it never stepped in");
         assert!(
             acts.iter().all(|&act| act == Act::StepIn),
             "out of reach it did {acts:?}"
         );
-        assert!(wishes.iter().all(|wish| wish.holds == [false; 3]));
     }
 
-    /// In reach of a fighter doing nothing it punches, more jabs than
-    /// crosses, faster the harder it is, and keeps its guard up some of the
-    /// time.
+    /// In reach of a fighter doing nothing it punches with both hands, and
+    /// more often the harder it is.
     #[test]
-    fn in_reach_it_punches_and_sometimes_covers_up() {
-        let sights = vec![standing(0.65); 120 * 60];
+    fn in_reach_it_punches_more_often_the_harder_it_is() {
+        let sights = vec![standing(0.55); 120 * 60];
         let mut punches = Vec::new();
         for level in Level::FIGHTING {
-            let wishes = watch(level, 11, &sights);
-            let acts = acts(&wishes);
+            let acts = acts(&watch(level, 11, &sights));
             let count = |wanted: Act| acts.iter().filter(|&&act| act == wanted).count();
             let (jabs, crosses) = (count(Act::Jab), count(Act::Cross));
             assert!(
                 jabs > 0 && crosses > 0,
                 "{level:?}: {jabs} jabs, {crosses} crosses"
-            );
-            // Some go to the body, thrown with the duck held: about one in
-            // four into a guard that is not up.
-            let to_body = wishes
-                .iter()
-                .filter(|wish| {
-                    matches!(wish.act, Some(Act::Jab | Act::Cross))
-                        && wish.holds[Hold::Duck.index()]
-                })
-                .count() as f64
-                / (jabs + crosses) as f64;
-            assert!(
-                (0.1..0.45).contains(&to_body),
-                "{level:?} threw {:.0}% of its punches to the body",
-                to_body * 100.0
-            );
-            let blocking = wishes
-                .iter()
-                .filter(|wish| wish.holds[Hold::Block.index()])
-                .count() as f64
-                / wishes.len() as f64;
-            assert!(
-                (0.03..0.6).contains(&blocking),
-                "{level:?} blocked {:.0}% of the time",
-                blocking * 100.0
             );
             punches.push(jabs + crosses);
         }
@@ -1201,14 +979,51 @@ mod tests {
         );
     }
 
-    /// Hit clean, it covers up, makes room, or fires back, at its level's
-    /// chances: the harder it is, the more often it answers at all.
+    /// Its time to punch come, it now and then only feints: from in close it
+    /// throws nothing for a while, and from farther out it steps in first.
+    #[test]
+    fn it_feints_now_and_then() {
+        let feints = |apart: f64| {
+            let mut opponent = Opponent::new(Level::Hard, 4);
+            let me = Itself {
+                room_behind: true,
+                ..Itself::default()
+            };
+            let (mut shown, mut stepped_in, mut punches) = (0, 0, 0);
+            for _ in 0..240 * 60 {
+                let planned = opponent.plan.len();
+                let made = opponent.tick(DT, standing(apart), me);
+                let feint = opponent.plan.len() > planned
+                    && opponent
+                        .plan
+                        .last()
+                        .is_some_and(|last| last.planned == Planned::Feint);
+                shown += usize::from(feint);
+                stepped_in += usize::from(feint && made == Some(Act::StepIn));
+                punches += usize::from(matches!(made, Some(Act::Jab | Act::Cross)));
+            }
+            (shown, stepped_in, punches)
+        };
+        let (shown, stepped_in, punches) = feints(0.50);
+        assert!(
+            stepped_in == 0 && 8 * shown > punches && 2 * shown < punches,
+            "in close: {shown} feints, {stepped_in} with a step in, {punches} punches"
+        );
+        let (shown, stepped_in, _) = feints(0.59);
+        assert!(
+            shown > 0 && stepped_in == shown,
+            "farther out: {shown} feints, {stepped_in} with a step in"
+        );
+    }
+
+    /// Hit, it holds off, makes room, or fires back, at its level's chances:
+    /// the harder it is, the more often it answers at all.
     #[test]
     fn hit_it_answers_more_often_the_harder_it_is() {
         let at = 60;
-        let mut sights = vec![standing(0.62); 150];
+        let mut sights = vec![standing(0.55); 150];
         sights[at].hit = true;
-        let calm = vec![standing(0.62); 150];
+        let calm = vec![standing(0.55); 150];
         let mut answered = Vec::new();
         for level in Level::FIGHTING {
             let count = (1..=200)
@@ -1226,15 +1041,14 @@ mod tests {
     #[test]
     fn it_follows_a_fighter_who_steps_back() {
         let at = 60;
-        let mut sights = vec![standing(0.62); 120];
+        let mut sights = vec![standing(0.55); 120];
         for (step, sight) in sights.iter_mut().enumerate().skip(at) {
             let progress = ((step - at) as f64 * DT / 0.6).min(1.0);
-            sight.apart = 0.62 + 0.13 * progress;
+            sight.apart = 0.55 + 0.17 * progress;
             if progress < 1.0 {
                 sight.them.step = Some(rp::Stepping {
                     forward: false,
                     progress,
-                    catching: false,
                 });
             }
         }
@@ -1244,16 +1058,19 @@ mod tests {
         assert!(followed > 60, "followed {followed} of 100 steps back");
     }
 
-    /// It never steps while it leans or ducks, nor punches while its own
-    /// punch is out: a move decided then waits, or is given up.
+    /// It never steps during another step, nor punches while its own punch is
+    /// out: a move decided then waits, or is given up.
     #[test]
     fn it_waits_to_be_free_before_it_moves() {
-        let leaning = rp::Doing {
-            lean: 0.8,
+        let stepping = rp::Doing {
+            step: Some(rp::Stepping {
+                forward: true,
+                progress: 0.4,
+            }),
             ..rp::Doing::default()
         };
-        assert!(!free_to(Act::StepOut, leaning));
-        assert!(free_to(Act::Jab, leaning));
+        assert!(!free_to(Act::StepOut, stepping));
+        assert!(free_to(Act::Jab, stepping));
         let punching = punching(0.6, 0.05).them;
         assert!(!free_to(Act::Cross, punching));
         assert!(free_to(Act::StepIn, punching));

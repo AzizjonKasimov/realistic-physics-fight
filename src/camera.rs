@@ -1,15 +1,13 @@
-//! The camera: how much of the ring the screen shows. The fighters step in
-//! and out, lean back, and are knocked about, so the room they need across
-//! the screen changes. On a wide screen there is room for the whole ring
-//! with the fighters drawn as tall as fits, and nothing moves; on a narrow
-//! one, a phone held upright, the fighters are drawn as large as the room
-//! they need allows: the camera makes room at once as one moves out, and
-//! takes it back slowly once it comes back in.
+//! The camera: how much of the ring the screen shows. The fighters step in and
+//! out and are knocked about, so the room they need across the screen changes.
+//! On a wide screen there is room for the whole ring with the fighters drawn
+//! as tall as fits, and nothing moves; on a narrow one, a phone held upright,
+//! the fighters are drawn as large as the room they need allows: the camera
+//! makes room at once as one moves out, and takes it back slowly once it comes
+//! back in.
 
 use realistic_physics as rp;
 use rp::scenarios::SCENARIO_WIDTH;
-
-use crate::game::RING_HALF;
 
 /// Room kept past the fighters' furthest flesh, in body heights, so the
 /// flesh's own small sway does not move the camera.
@@ -18,10 +16,9 @@ const PAD: f64 = 0.04;
 /// heights: the fighters where they start, with their guards and room for
 /// a punch.
 pub const LEAST_HALF: f64 = 0.74;
-/// The most it shows: a fighter at the ring's edge, leaning back with its
-/// arms out. Flesh flung further leaves the screen rather than shrink the
-/// fight to nothing.
-pub const MOST_HALF: f64 = RING_HALF + 0.45;
+/// The most it shows: nearly to the world's sides, 1.13 from its middle, past
+/// which no fighter goes.
+pub const MOST_HALF: f64 = 1.11;
 /// How slowly the room comes back once the fighters need less: the time it
 /// takes to close all but a third of the gap, in seconds.
 const EASE_SECONDS: f64 = 0.5;
@@ -70,7 +67,7 @@ pub fn reach(world: &rp::World) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::controls::{Act, Hold};
+    use crate::controls::Act;
     use crate::game::{Game, LEFT};
     use crate::hud::Layout;
 
@@ -88,25 +85,22 @@ mod tests {
     }
 
     /// On a phone held upright, a fighter stepping back to the ring's edge
-    /// and leaning back there stays on the screen, the other fighter too:
-    /// the camera makes room at once, and gives it back once the fighter
-    /// comes back in. Each step is pressed once the one before is done: a
-    /// step on the fighter's own legs takes about 0.6 s, and a step pressed
-    /// in the middle of one is not taken.
+    /// stays on the screen, the other fighter too: the camera makes room at
+    /// once, and gives it back once the fighter comes back in. Each step is
+    /// pressed once the one before is done.
     #[test]
     fn a_fighter_at_the_rings_edge_stays_on_a_phone_held_upright() {
         let width = 390.0;
         let layout = Layout::without_buttons(width, 844.0, true);
         let mut game = Game::new(1, crate::opponent::Level::Normal);
         let mut widest = 0.0_f64;
-        for step in 0..480 {
+        for step in 0..720 {
             game.second_player_joins();
             match step {
-                10 | 60 => game.press(LEFT, Act::StepOut),
-                240 | 290 => game.press(LEFT, Act::StepIn),
+                70 | 160 => game.press(LEFT, Act::StepOut),
+                340 | 430 => game.press(LEFT, Act::StepIn),
                 _ => {}
             }
-            game.hold(LEFT, Hold::Lean, (110..200).contains(&step));
             game.step();
             let view = layout.view(&game.camera);
             for point in game.world.points() {

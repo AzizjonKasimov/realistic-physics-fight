@@ -1,24 +1,21 @@
-//! A bout: three rounds of a minute each, with ten seconds between them,
-//! the fighters back in their corners. A fighter knocked down by a punch
-//! gets a referee's count, a second at a time, while the other waits in a
-//! corner: up by ten, it fights on once the count has reached eight (the
-//! mandatory eight count), and still down at ten it is knocked out and the
-//! bout is over. A third knockdown ends the bout too, as amateur boxing's
-//! referees stop a bout after three counts in a round. A fighter that goes
-//! down with no clean punch landing on it just before slipped, and is not
-//! counted (the Association of Boxing Commissions' referee manual: slips
-//! and pushes are not knockdowns); it gets up on its own. The bell does not
-//! save a fighter: a round that runs out during a count ends once the count
-//! does. Otherwise, when the last round ends, the fighter who landed more
-//! clean punches wins, as Olympic boxing's computer scoring counted them
-//! from 1992 to 2012: a punch counts that lands on the head or the body, not
-//! one stopped on the arms, and lands hard. Amateur boxing's rules count a
+//! A bout: three rounds of a minute each, with ten seconds between them, the
+//! fighters back in their corners. A fighter knocked down by a punch gets a
+//! referee's count, a second at a time, while the other waits in a corner: up
+//! by ten, it fights on once the count has reached eight (the mandatory eight
+//! count), and still down at ten it is knocked out and the bout is over. A
+//! third knockdown ends the bout too, as amateur boxing's referees stop a bout
+//! after three counts in a round. A fighter that goes down with no clean punch
+//! landing on it just before slipped, and is not counted (the Association of
+//! Boxing Commissions' referee manual: slips and pushes are not knockdowns);
+//! it gets up on its own. The bell does not save a fighter: a round that runs
+//! out during a count ends once the count does. Otherwise, when the last round
+//! ends, the fighter who landed more clean punches wins, as Olympic boxing's
+//! computer scoring counted them from 1992 to 2012: a punch counts that lands
+//! on the head or the body, and lands hard. Amateur boxing's rules count a
 //! blow only with the weight of the body or the shoulder behind it, and the
-//! counting machine was dropped in 2013 for rewarding light, quick touches;
-//! a fighter's arms tire as it punches (the engine's `fatigue.rs`), and a
-//! tired arm's punch, landing slower than `counting_speed` says, does not
-//! count, nor one that just reaches from the end of the arm's way.
-//! Equal counts are a draw. What a punch struck, and how fast, is the
+//! counting machine was dropped in 2013 for rewarding light, quick touches; a
+//! punch landing slower than `COUNTING_SPEED`, as a tired arm's may, does not
+//! count. Equal counts are a draw. What a punch struck, and how fast, is the
 //! engine's to say (`rp::World::landed_punches`), and whether a fighter is
 //! down (`rp::World::fighter_fallen`): the engine's fighters get up on their
 //! own.
@@ -29,40 +26,13 @@
 
 use realistic_physics as rp;
 
-/// The slowest a clean jab and a clean cross may land and still count, in
-/// metres a second: nine tenths of the slowest a fresh fighter's lands from
-/// within its reach. Over the engine's 46 distances (`print_fighter_punches`)
-/// fresh jabs landed at 7.6 to 8.8 m/s and crosses at 8.0 to 8.6, and both
-/// at 5.0 to 5.6 thrown from the end of their reach, the arm all but
-/// straight; a tired arm's punch lands slower by the square root of the
-/// strength it has left (the engine's `Strike::pace`), under these once it
-/// has lost about a fifth.
-pub const COUNTING_SPEED: [f64; 2] = [6.9, 7.2];
-
-/// The same for fighters the engine's movement AI moves
-/// (`rp::Materials::fighters_by_ai`, the one AI of engine v0.22), low
-/// enough that nearly every clean punch it lands counts: a fresh fighter's
-/// punch lands at 6.6 to 7.9 m/s from within its reach (the engine's
-/// `print_ai_punch_speeds`), but walked in on a fighter standing still it
-/// landed its crosses at 3.1 to 4.0 m/s (`print_ai_walk_in`), and counted
-/// from 5.9 none counted and no fight could be won on points. Its punches
-/// landing softer than they should is a known problem of the release
-/// (2026-12-04), to be trained away, not counted away for good.
-pub const AI_COUNTING_SPEED: [f64; 2] = [3.0, 3.0];
-
-/// The slowest a clean punch of `kind` may land and still count.
-#[cfg(test)]
-pub fn counting_speed(kind: rp::PunchKind) -> f64 {
-    speed_of(kind, COUNTING_SPEED)
-}
-
-/// Of `speeds`, a jab's and a cross's, the one for `kind`.
-fn speed_of(kind: rp::PunchKind, speeds: [f64; 2]) -> f64 {
-    match kind {
-        rp::PunchKind::Jab => speeds[0],
-        rp::PunchKind::Cross => speeds[1],
-    }
-}
+/// The slowest a clean punch may land and still count, in metres a second:
+/// low enough that nearly every clean punch counts. A fresh fighter's lands
+/// at 6.6 to 7.9 m/s from within its reach (the engine's
+/// `print_ai_punch_speeds`), but the game's first AI, walked in on a fighter
+/// standing still, landed its crosses at 3.1 to 4.0 (2026-12-04), and counted
+/// from 5.9 no fight of its could be won on points.
+pub const COUNTING_SPEED: f64 = 3.0;
 
 /// How many seconds after a clean punch lands a fighter going down counts
 /// as knocked down by it, rather than slipping: a knocked-out fighter is on
@@ -176,15 +146,11 @@ pub struct Bout {
     hit: [Option<f64>; 2],
     /// Whether each fighter was down on the last step.
     was_down: [bool; 2],
-    /// The slowest a clean jab and a clean cross may land and still count
-    /// (`COUNTING_SPEED`, `AI_COUNTING_SPEED`).
-    pub counting: [f64; 2],
 }
 
 impl Bout {
     pub fn new(rules: Rules) -> Bout {
         Bout {
-            counting: COUNTING_SPEED,
             rules,
             stage: Stage::Round(1),
             clock: rules.round_seconds,
@@ -204,7 +170,6 @@ impl Bout {
     /// clean punches counted afresh.
     pub fn go_free(&mut self) {
         *self = Bout {
-            counting: self.counting,
             stage: Stage::Free,
             clock: 0.0,
             // A fighter still lying where the bout left it does not go down
@@ -294,7 +259,7 @@ impl Bout {
             if let Some(since) = self.hit.get_mut(punch.on) {
                 *since = Some(0.0);
             }
-            if !counts_at(punch, self.counting) {
+            if !counts(punch) {
                 continue;
             }
             if let (Stage::Round(_) | Stage::Free, Some(tally)) =
@@ -384,17 +349,15 @@ impl Bout {
 }
 
 /// Whether a punch that struck `struck` landed clean: on the head or the
-/// body, not stopped on the arms (nor, as never happens, on a leg).
+/// body, not on a leg.
 pub fn clean(struck: rp::Struck) -> bool {
     matches!(struck, rp::Struck::Head | rp::Struck::Body)
 }
 
 /// Whether a landed punch counts toward the decision: clean, and hard, its
-/// fist landing at its kind's speed in `speeds` or faster, the slowest a jab
-/// and a cross may land and still count (`COUNTING_SPEED`, or
-/// `AI_COUNTING_SPEED` for fighters the movement AI moves).
-pub fn counts_at(punch: &rp::LandedPunch, speeds: [f64; 2]) -> bool {
-    clean(punch.struck) && punch.speed >= speed_of(punch.kind, speeds)
+/// fist landing at `COUNTING_SPEED` or faster.
+pub fn counts(punch: &rp::LandedPunch) -> bool {
+    clean(punch.struck) && punch.speed >= COUNTING_SPEED
 }
 
 #[cfg(test)]
@@ -428,14 +391,14 @@ mod tests {
     }
 
     /// Three rounds of a minute with ten seconds between, then a decision
-    /// for the fighter who landed more clean punches: punches stopped on
-    /// the arms do not count.
+    /// for the fighter who landed more clean punches: a punch on a leg does
+    /// not count.
     #[test]
     fn three_rounds_then_a_decision_on_clean_punches() {
         let mut bout = Bout::new(Rules::default());
         let first = [
             punch(0, rp::Struck::Head),
-            punch(0, rp::Struck::Arm),
+            punch(0, rp::Struck::Leg),
             punch(1, rp::Struck::Body),
             punch(1, rp::Struck::Head),
         ];
@@ -466,18 +429,17 @@ mod tests {
         );
     }
 
-    /// A clean punch landing slower than a fresh arm's, as a tired arm's
-    /// does, does not count; it still makes a fall just after it a
-    /// knockdown.
+    /// A clean punch landing slower than `COUNTING_SPEED` does not count; it
+    /// still makes a fall just after it a knockdown.
     #[test]
     fn a_slow_punch_does_not_count() {
         let mut bout = Bout::new(Rules::default());
         let mut slow = punch(0, rp::Struck::Head);
-        slow.speed = counting_speed(slow.kind) - 0.5;
+        slow.speed = COUNTING_SPEED - 0.5;
         play(&mut bout, 1.0, &[slow, punch(1, rp::Struck::Head)]);
         assert_eq!(bout.clean(), [0, 1]);
         let mut slow = punch(1, rp::Struck::Head);
-        slow.speed = counting_speed(slow.kind) - 0.5;
+        slow.speed = COUNTING_SPEED - 0.5;
         let bells = (0..3)
             .filter_map(|step| {
                 let landed = if step == 0 { vec![slow] } else { vec![] };

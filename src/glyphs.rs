@@ -2,7 +2,7 @@
 //! PlayStation controller's square, triangle, circle, and cross in their
 //! colours, an Xbox controller's lettered buttons, any other controller's
 //! face buttons by where they sit (four dots, the one meant lit), the D-pad
-//! with the way that makes a move lit, and the shoulder and middle buttons
+//! with the way that makes a move lit, and the trigger and middle buttons
 //! by their printed names. The game's font has none of these signs.
 
 use macroquad::prelude::*;
@@ -33,7 +33,7 @@ pub enum Way {
 pub enum Glyph {
     Face(PadKind, Face),
     DPad(Way),
-    /// A button drawn as its printed name: R1, RB, OPTIONS.
+    /// A button drawn as its printed name: L2, LT, OPTIONS.
     Named(&'static str),
 }
 

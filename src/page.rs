@@ -25,10 +25,6 @@ use crate::pads::{Pad, PadKind};
 pub enum Moment {
     /// The player's fighter threw a jab or a cross.
     Punch,
-    /// The player's fighter blocked, ducked, or leaned back.
-    Block,
-    Duck,
-    Lean,
     /// The player's fighter took a step.
     Step,
     /// A second player took over the right fighter.
@@ -47,28 +43,13 @@ pub enum Moment {
 
 impl Moment {
     fn bit(self) -> u16 {
-        match self {
-            Moment::Punch => 1,
-            Moment::Lean => 2,
-            Moment::SecondPlayer => 4,
-            Moment::Restart => 8,
-            Moment::Block => 16,
-            Moment::Duck => 32,
-            Moment::Step => 64,
-            Moment::Knockout => 128,
-            Moment::Controller => 256,
-            Moment::KeepFighting => 512,
-            Moment::Dummy => 1024,
-        }
+        1 << self as u16
     }
 
     /// The name the page counts it under, after its own `fight-` prefix.
     pub fn name(self) -> &'static str {
         match self {
             Moment::Punch => "punch",
-            Moment::Block => "block",
-            Moment::Duck => "duck",
-            Moment::Lean => "lean",
             Moment::Step => "step",
             Moment::SecondPlayer => "two-players",
             Moment::Restart => "restart",
@@ -106,13 +87,6 @@ pub fn back_to_sandbox() {
 /// where there is no page, or it says none.
 pub fn chosen_level() -> Level {
     Level::from_index(platform::level()).unwrap_or(Level::Normal)
-}
-
-/// Whether the player chose, on the page's start card, to have the
-/// engine's movement AI move the fighters: classic moves where there is no
-/// page, unless the game was started with `--ai-moves`.
-pub fn chosen_ai_moves() -> bool {
-    platform::ai_moves()
 }
 
 /// A clock in milliseconds, as fine as the page's `performance.now()`, for
@@ -206,9 +180,9 @@ pub fn show_pads(pads: &[(u8, PadKind, usize)], prompts: Option<PadKind>) {
 }
 
 /// Tells the page where the buttons are, in the page's pixels, by name:
-/// the left fighter's `jab1`, `cross1`, `in1`, `out1`, `block1`, `duck1`,
-/// and `lean1`, then `pause`, `restart`, `sound`, `sandbox`, and `level`,
-/// and once a fight is over its card's `again` and `keep`.
+/// the left fighter's `jab1`, `cross1`, `in1`, and `out1`, then `pause`,
+/// `restart`, `sound`, `sandbox`, and `level`, and once a fight is over its
+/// card's `again` and `keep`.
 pub fn show_buttons(buttons: &[(Button, Rect)]) {
     let list: Vec<String> = buttons
         .iter()
@@ -231,7 +205,6 @@ pub fn show_buttons(buttons: &[(Button, Rect)]) {
 pub fn button_name(button: Button) -> String {
     match button {
         Button::Act(fighter, act) => format!("{}{}", act.name(), fighter + 1),
-        Button::Hold(fighter, hold) => format!("{}{}", hold.name(), fighter + 1),
         Button::Pause => "pause".to_string(),
         Button::Restart => "restart".to_string(),
         Button::Sound => "sound".to_string(),
@@ -249,7 +222,6 @@ mod platform {
         fn fight_back();
         fn fight_buttons(json: *const u8, len: usize);
         fn fight_level() -> u32;
-        fn fight_moves() -> u32;
         fn fight_pads(records: *mut u8, most: u32) -> u32;
         fn fight_rumble(slot: u32, strong: f32, weak: f32, ms: u32);
         fn fight_pad_name(slot: u32, out: *mut u8, most: u32) -> u32;
@@ -327,21 +299,14 @@ mod platform {
         unsafe { fight_back() }
     }
 
-    pub fn ai_moves() -> bool {
-        // SAFETY: the page provides this through its `fight` gl.js plugin;
-        // it takes nothing and returns a number.
-        unsafe { fight_moves() == 1 }
-    }
-
     /// gl.js checks the page's `fight` plugin version against this: 2 since
     /// the page tells the game the opponent's level, 3 since it reads the
     /// game controllers, 4 since the game tells it how each frame went, 5
-    /// since it tells it where the fighters stand, 6 since it tells it which
-    /// moves the fighters make, 7 since it reads phones and their players'
-    /// names.
+    /// since it tells it where the fighters stand, 7 since it reads phones
+    /// and their players' names, 8 since there is only one way to move.
     #[no_mangle]
     pub extern "C" fn fight_crate_version() -> u32 {
-        7
+        8
     }
 }
 
@@ -349,10 +314,6 @@ mod platform {
 mod platform {
     pub fn level() -> usize {
         1
-    }
-
-    pub fn ai_moves() -> bool {
-        std::env::args().any(|argument| argument == "--ai-moves")
     }
 
     pub fn now_ms() -> f64 {

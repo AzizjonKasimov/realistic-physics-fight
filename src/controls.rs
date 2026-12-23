@@ -1,21 +1,19 @@
 //! The players' keys and buttons, read once a frame into what they ask for.
 //!
-//! Each fighter has seven moves. Two are pressed: a jab and a cross. Two are
+//! Each fighter has four moves. Two are pressed: a jab and a cross. Two are
 //! steps, toward the other fighter and away from it: a press takes one at
 //! once, and held, the fighter keeps stepping, a step at a time, until it is
-//! let go, on a key, a button, or a controller alike. Three are held for as
-//! long as the key or button is: block, duck, and lean back.
+//! let go, on a key, a button, or a controller alike.
 //!
-//! The left fighter's player moves it with the left hand on W A S D (D steps
-//! in, A steps back, W leans back, S ducks) and fights with the right on
-//! J K L (jab, cross, block). A second player takes the right fighter with
-//! the arrows (left steps in, right steps back, up leans back, down ducks)
-//! and comma, full stop, and slash, or 1 2 3 on the number pad (jab, cross,
-//! block). On the screen the left fighter's moves are buttons too, for a
-//! mouse or for fingers: its steps, lean, and duck at the bottom left, under
-//! a left thumb, and its jab, cross, and block at the bottom right, under a
-//! right thumb; every finger on the screen counts. Game controllers drive
-//! either fighter alongside all of these (`pads.rs`).
+//! The left fighter's player steps with the left hand on A and D (back, and
+//! in) and punches with the right on J and K (jab, cross). A second player
+//! takes the right fighter with the left and right arrows (in, and back) and
+//! comma and full stop, or 1 and 2 on the number pad (jab, cross). On the
+//! screen the left fighter's moves are buttons too, for a mouse or for
+//! fingers: its steps at the bottom left, under a left thumb, and its jab and
+//! cross at the bottom right, under a right thumb; every finger on the screen
+//! counts. Game controllers drive either fighter alongside all of these
+//! (`pads.rs`).
 
 use macroquad::prelude::*;
 
@@ -53,40 +51,11 @@ impl Act {
     }
 }
 
-/// A move a fighter makes for as long as its key or button is held.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Hold {
-    Block,
-    Duck,
-    /// Leaning back, out of a punch's reach.
-    Lean,
-}
-
-impl Hold {
-    pub const ALL: [Hold; 3] = [Hold::Block, Hold::Duck, Hold::Lean];
-
-    /// Its place in [`Hold::ALL`].
-    pub fn index(self) -> usize {
-        self as usize
-    }
-
-    /// The name scripts and the page know it by.
-    pub fn name(self) -> &'static str {
-        match self {
-            Hold::Block => "block",
-            Hold::Duck => "duck",
-            Hold::Lean => "lean",
-        }
-    }
-}
-
 /// A button on the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
-    /// A fighter's move, pressed or held: 0 the left fighter's, 1 the
-    /// right's.
+    /// A fighter's move: 0 the left fighter's, 1 the right's.
     Act(usize, Act),
-    Hold(usize, Hold),
     Pause,
     Restart,
     Sound,
@@ -101,8 +70,8 @@ pub enum Button {
     KeepFighting,
 }
 
-/// The keys for each fighter's pressed moves, in [`Act::ALL`]'s order, the
-/// left fighter's first.
+/// The keys for each fighter's moves, in [`Act::ALL`]'s order, the left
+/// fighter's first.
 pub const ACT_KEYS: [[&[KeyCode]; 4]; 2] = [
     [&[KeyCode::J], &[KeyCode::K], &[KeyCode::D], &[KeyCode::A]],
     [
@@ -112,23 +81,12 @@ pub const ACT_KEYS: [[&[KeyCode]; 4]; 2] = [
         &[KeyCode::Right],
     ],
 ];
-/// The keys for each fighter's held moves, in [`Hold::ALL`]'s order.
-pub const HOLD_KEYS: [[&[KeyCode]; 3]; 2] = [
-    [&[KeyCode::L], &[KeyCode::S], &[KeyCode::W]],
-    [
-        &[KeyCode::Slash, KeyCode::Kp3],
-        &[KeyCode::Down],
-        &[KeyCode::Up],
-    ],
-];
 
 /// What the players asked for this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Intents {
     /// The moves pressed for, by fighter, in [`Act::ALL`]'s order.
     pub acts: [[bool; 4]; 2],
-    /// The moves held, by fighter, in [`Hold::ALL`]'s order.
-    pub holds: [[bool; 3]; 2],
     /// A step held toward the other fighter, and one away from it, by
     /// fighter, on its key, its button, or a controller: the fighter keeps
     /// stepping while it is held.
@@ -247,7 +205,6 @@ pub fn left_keys_pressed<P: Fn(KeyCode) -> bool, D: Fn(KeyCode) -> bool>(
 ) -> bool {
     ACT_KEYS[LEFT]
         .iter()
-        .chain(HOLD_KEYS[LEFT].iter())
         .flat_map(|keys| keys.iter())
         .any(|&key| (keys.pressed)(key))
 }
@@ -276,13 +233,6 @@ pub fn intents_from<P: Fn(KeyCode) -> bool, D: Fn(KeyCode) -> bool>(
                     .iter()
                     .any(|&key| (keys.pressed)(key))
                 || pads.acts[fighter][act.index()];
-        }
-        for hold in Hold::ALL {
-            intents.holds[fighter][hold.index()] = held.contains(&Button::Hold(fighter, hold))
-                || HOLD_KEYS[fighter][hold.index()]
-                    .iter()
-                    .any(|&key| (keys.down)(key))
-                || pads.holds[fighter][hold.index()];
         }
         // A step's key or button held keeps the fighter stepping, as a
         // controller's direction held does. Its press above takes the first
@@ -358,24 +308,18 @@ mod tests {
         }
     }
 
-    /// What `intents` asks of `fighter`: its pressed moves and its held ones.
-    fn asked(intents: &Intents, fighter: usize) -> (Vec<Act>, Vec<Hold>) {
-        (
-            Act::ALL
-                .into_iter()
-                .filter(|act| intents.acts[fighter][act.index()])
-                .collect(),
-            Hold::ALL
-                .into_iter()
-                .filter(|hold| intents.holds[fighter][hold.index()])
-                .collect(),
-        )
+    /// The moves `intents` asks of `fighter`.
+    fn asked(intents: &Intents, fighter: usize) -> Vec<Act> {
+        Act::ALL
+            .into_iter()
+            .filter(|act| intents.acts[fighter][act.index()])
+            .collect()
     }
 
-    /// The left fighter moves on W A S D and fights on J K L, and none of
+    /// The left fighter steps on A and D and punches on J and K, and none of
     /// its keys move the right fighter.
     #[test]
-    fn the_left_fighter_answers_wasd_and_jkl() {
+    fn the_left_fighter_answers_a_d_j_and_k() {
         for (key, act) in [
             (KeyCode::J, Act::Jab),
             (KeyCode::K, Act::Cross),
@@ -383,25 +327,16 @@ mod tests {
             (KeyCode::A, Act::StepOut),
         ] {
             let intents = intents_from(&[], &[], &keys(&[key], &[]));
-            assert_eq!(asked(&intents, 0), (vec![act], vec![]), "{key:?}");
-            assert_eq!(asked(&intents, 1), (vec![], vec![]), "{key:?}");
-        }
-        for (key, hold) in [
-            (KeyCode::L, Hold::Block),
-            (KeyCode::S, Hold::Duck),
-            (KeyCode::W, Hold::Lean),
-        ] {
-            let intents = intents_from(&[], &[], &keys(&[], &[key]));
-            assert_eq!(asked(&intents, 0), (vec![], vec![hold]), "{key:?}");
-            assert_eq!(asked(&intents, 1), (vec![], vec![]), "{key:?}");
+            assert_eq!(asked(&intents, 0), [act], "{key:?}");
+            assert_eq!(asked(&intents, 1), [], "{key:?}");
         }
     }
 
-    /// The right fighter moves on the arrows, toward the left fighter with
-    /// the left arrow, and fights on comma, full stop, and slash, or the
-    /// number pad's 1 2 3.
+    /// The right fighter steps on the arrows, toward the left fighter with
+    /// the left arrow, and punches on comma and full stop, or the number
+    /// pad's 1 and 2.
     #[test]
-    fn the_right_fighter_answers_the_arrows_and_its_three_keys() {
+    fn the_right_fighter_answers_the_arrows_and_its_two_keys() {
         for (key, act) in [
             (KeyCode::Comma, Act::Jab),
             (KeyCode::Kp1, Act::Jab),
@@ -411,29 +346,19 @@ mod tests {
             (KeyCode::Right, Act::StepOut),
         ] {
             let intents = intents_from(&[], &[], &keys(&[key], &[]));
-            assert_eq!(asked(&intents, 1), (vec![act], vec![]), "{key:?}");
-            assert_eq!(asked(&intents, 0), (vec![], vec![]), "{key:?}");
-        }
-        for (key, hold) in [
-            (KeyCode::Slash, Hold::Block),
-            (KeyCode::Kp3, Hold::Block),
-            (KeyCode::Down, Hold::Duck),
-            (KeyCode::Up, Hold::Lean),
-        ] {
-            let intents = intents_from(&[], &[], &keys(&[], &[key]));
-            assert_eq!(asked(&intents, 1), (vec![], vec![hold]), "{key:?}");
+            assert_eq!(asked(&intents, 1), [act], "{key:?}");
+            assert_eq!(asked(&intents, 0), [], "{key:?}");
         }
     }
 
-    /// A pressed move's button makes it once, as it is pressed; a held
-    /// move's button holds it for as long as it is held.
+    /// A punch's button throws it once, as it is pressed.
     #[test]
-    fn buttons_act_when_pressed_and_hold_while_held() {
-        let held = [Button::Act(0, Act::Cross), Button::Hold(0, Hold::Block)];
+    fn a_punchs_button_throws_it_once() {
+        let held = [Button::Act(0, Act::Cross)];
         let pressed = intents_from(&held, &held, &keys(&[], &[]));
-        assert_eq!(asked(&pressed, 0), (vec![Act::Cross], vec![Hold::Block]));
+        assert_eq!(asked(&pressed, 0), [Act::Cross]);
         let still_held = intents_from(&held, &[], &keys(&[], &[]));
-        assert_eq!(asked(&still_held, 0), (vec![], vec![Hold::Block]));
+        assert_eq!(asked(&still_held, 0), []);
     }
 
     /// A step's key or button held asks to keep stepping, as a controller's
@@ -443,10 +368,10 @@ mod tests {
     #[test]
     fn a_step_key_or_button_held_keeps_stepping() {
         let down = intents_from(&[], &[], &keys(&[KeyCode::D], &[KeyCode::D]));
-        assert_eq!(asked(&down, 0), (vec![Act::StepIn], vec![]));
+        assert_eq!(asked(&down, 0), [Act::StepIn]);
         assert_eq!(down.walks, [[true, false], [false, false]]);
         let held = intents_from(&[], &[], &keys(&[], &[KeyCode::D]));
-        assert_eq!(asked(&held, 0), (vec![], vec![]), "a key held presses once");
+        assert_eq!(asked(&held, 0), [], "a key held presses once");
         assert_eq!(held.walks, [[true, false], [false, false]]);
         for (key, walks) in [
             (KeyCode::A, [[false, true], [false, false]]),
@@ -458,14 +383,10 @@ mod tests {
         }
         let step_in = [Button::Act(0, Act::StepIn)];
         let touched = intents_from(&step_in, &step_in, &keys(&[], &[]));
-        assert_eq!(asked(&touched, 0), (vec![Act::StepIn], vec![]));
+        assert_eq!(asked(&touched, 0), [Act::StepIn]);
         assert_eq!(touched.walks[0], [true, false]);
         let still = intents_from(&step_in, &[], &keys(&[], &[]));
-        assert_eq!(
-            asked(&still, 0),
-            (vec![], vec![]),
-            "a button held presses once"
-        );
+        assert_eq!(asked(&still, 0), [], "a button held presses once");
         assert_eq!(still.walks[0], [true, false]);
         let step_out = [Button::Act(0, Act::StepOut)];
         assert_eq!(
@@ -497,8 +418,8 @@ mod tests {
         );
         assert_eq!(asks(&right), (false, true));
         for intents in [key, right] {
-            assert_eq!(asked(&intents, 0), (vec![], vec![]));
-            assert_eq!(asked(&intents, 1), (vec![], vec![]));
+            assert_eq!(asked(&intents, 0), []);
+            assert_eq!(asked(&intents, 1), []);
         }
     }
 
@@ -521,10 +442,8 @@ mod tests {
     }
 
     /// A controller's left trigger jabs and its right trigger crosses, once a
-    /// pull, as its left and top face buttons do; either shoulder button
-    /// blocks, and the D-pad or the left stick ducks down and leans back up
-    /// while held: for the fighter it plays, the left for the first
-    /// controller, as the keys do.
+    /// pull, as its left and top face buttons do: for the fighter it plays,
+    /// the left for the first controller, as the keys do.
     #[test]
     fn a_controller_plays_its_fighter_as_the_keys_do() {
         let still = pad(0, PadKind::PlayStation, &[], STILL);
@@ -543,27 +462,10 @@ mod tests {
             let mut seen = Pads::default();
             from_pads(&mut seen, &[still]);
             let intents = from_pads(&mut seen, &[down]);
-            assert_eq!(asked(&intents, 0), (vec![act], vec![]), "{down:?}");
-            assert_eq!(asked(&intents, 1), (vec![], vec![]), "{down:?}");
+            assert_eq!(asked(&intents, 0), [act], "{down:?}");
+            assert_eq!(asked(&intents, 1), [], "{down:?}");
             let held = from_pads(&mut seen, &[down]);
-            assert_eq!(asked(&held, 0), (vec![], vec![]), "{down:?} held");
-        }
-        let stick = |down: f32| [0.0, down, 0.0, 0.0];
-        for (buttons, axes, hold) in [
-            (&[standard::R1][..], STILL, Hold::Block),
-            (&[standard::L1][..], STILL, Hold::Block),
-            (&[standard::DOWN][..], STILL, Hold::Duck),
-            (&[][..], stick(0.9), Hold::Duck),
-            (&[standard::UP][..], STILL, Hold::Lean),
-            (&[][..], stick(-0.9), Hold::Lean),
-        ] {
-            let mut seen = Pads::default();
-            let intents = from_pads(&mut seen, &[pad(0, PadKind::Xbox, buttons, axes)]);
-            assert_eq!(
-                asked(&intents, 0),
-                (vec![], vec![hold]),
-                "{buttons:?} {axes:?}"
-            );
+            assert_eq!(asked(&held, 0), [], "{down:?} held");
         }
     }
 
@@ -606,12 +508,13 @@ mod tests {
         let pads = seen.read(&[pad(
             0,
             PadKind::PlayStation,
-            &[standard::LEFT, standard::R1],
+            &[standard::LEFT, standard::PAD_LEFT],
             STILL,
         )]);
-        let intents = super::intents_from(&[], &[], &keys(&[KeyCode::K], &[KeyCode::S]), &pads);
-        assert_eq!(asked(&intents, 0), (vec![Act::Cross], vec![Hold::Duck]));
-        assert_eq!(asked(&intents, 1), (vec![Act::Jab], vec![Hold::Block]));
+        let intents = super::intents_from(&[], &[], &keys(&[KeyCode::K], &[KeyCode::A]), &pads);
+        assert_eq!(asked(&intents, 0), [Act::Cross]);
+        assert_eq!(asked(&intents, 1), [Act::Jab]);
+        assert_eq!(intents.walks, [[false, true], [true, false]]);
     }
 
     /// A controller's start button pauses as Space does, and its bottom
@@ -630,12 +533,12 @@ mod tests {
             &[pad(0, PadKind::Other, &[standard::BOTTOM], STILL)],
         );
         assert!(bottom.again && !bottom.keep && !bottom.pause);
-        assert_eq!(asked(&bottom, 0), (vec![], vec![]));
+        assert_eq!(asked(&bottom, 0), []);
     }
 
     /// A Sony controller whose buttons come in its own order (as Firefox
-    /// gave a DualSense's before its bug 1849039) jabs on square, crosses on
-    /// triangle, and blocks on R1 all the same.
+    /// gave a DualSense's before its bug 1849039) jabs on square and crosses
+    /// on triangle all the same.
     #[test]
     fn a_sony_controller_in_its_own_order_plays_the_same() {
         let mut seen = Pads::default();
@@ -645,9 +548,9 @@ mod tests {
         };
         from_pads(&mut seen, &[own_order(&[])]);
         let square = from_pads(&mut seen, &[own_order(&[0])]);
-        assert_eq!(asked(&square, 0), (vec![Act::Jab], vec![]));
-        let triangle = from_pads(&mut seen, &[own_order(&[3, 5])]);
-        assert_eq!(asked(&triangle, 0), (vec![Act::Cross], vec![Hold::Block]));
+        assert_eq!(asked(&square, 0), [Act::Jab]);
+        let triangle = from_pads(&mut seen, &[own_order(&[3])]);
+        assert_eq!(asked(&triangle, 0), [Act::Cross]);
     }
 
     /// The screen shows a controller's buttons once it is used for the left
@@ -664,7 +567,7 @@ mod tests {
         assert!(!left_keys_pressed(&keys(&[KeyCode::Comma], &[])));
         let mut seen = Pads::default();
         seen.read(&[pad(0, PadKind::Xbox, &[], STILL)]);
-        let used = seen.read(&[pad(0, PadKind::Xbox, &[], [0.0, 0.9, 0.0, 0.0])]);
+        let used = seen.read(&[pad(0, PadKind::Xbox, &[], [0.9, 0.0, 0.0, 0.0])]);
         assert_eq!(used.used, [xbox, None]);
     }
 }

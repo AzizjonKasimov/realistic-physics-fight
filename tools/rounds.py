@@ -6,12 +6,11 @@ engine does to that.
 
     python tools/rounds.py [--set NAME=VALUE[,NAME=VALUE...]]... [--players boxer,presser]
         [--levels normal,hard] [--seeds 1,2] [--rounds 3] [--round 60] [--at-once 8]
-        [--exe FILE] [--classic]
+        [--exe FILE]
 
 Each `--set` is one row of the comparison, played beside the way things are
-(leave it out for the way things are alone). The engine's movement AI moves
-the fighters unless `--classic` says otherwise. Each bout is played by the
-bout trial in a process of its own (`src/trial.rs`, `print_bouts` with
+(leave it out for the way things are alone). Each bout is played by the bout
+trial in a process of its own (`src/trial.rs`, `print_bouts` with
 `RP_TRACE_BOUT=1`), which `--exe` names when it is built already (`cargo test
 --release --no-run`). It writes nothing to the project.
 """
@@ -117,14 +116,12 @@ def main():
     parser.add_argument("--round", type=float, default=60.0)
     parser.add_argument("--at-once", type=int, default=8)
     parser.add_argument("--exe")
-    parser.add_argument("--classic", action="store_true")
     parser.add_argument("--by-player", action="store_true", help="a table for each player")
     parser.add_argument("--no-base", action="store_true", help="leave out the way things are")
     args = parser.parse_args()
     folder = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     exe = args.exe or built(folder)
-    moved = [] if args.classic else ["fighters_by_ai=true"]
-    ways = ([] if args.no_base and args.sets else [("as it is", moved)]) + [(s, moved + s.split(",")) for s in args.sets]
+    ways = ([] if args.no_base and args.sets else [("as it is", [])]) + [(s, s.split(",")) for s in args.sets]
     jobs = [
         (way, player, level, int(seed))
         for way, _ in ways

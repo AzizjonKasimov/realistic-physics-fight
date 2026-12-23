@@ -365,7 +365,7 @@ checksum = "5a651516ddc9168ebd67b24afd085a718be02f8858fe406591b013d101ce2f40"
 [[package]]
 name = "quad-snd"
 version = "0.2.8"
-source = "git+https://github.com/AzizjonKasimov/realistic-human-body-deformation-physics?rev=d03367e321521e42f654fcd50e5e46132f6347d6#d03367e321521e42f654fcd50e5e46132f6347d6"
+source = "git+https://github.com/AzizjonKasimov/realistic-human-body-deformation-physics?rev=a51c5e3e8bdd748cd64647f109a90355975c880e#a51c5e3e8bdd748cd64647f109a90355975c880e"
 dependencies = [
  "audir-sles",
  "audrey",
@@ -429,8 +429,8 @@ dependencies = [
 
 [[package]]
 name = "realistic_physics"
-version = "0.27.1"
-source = "git+https://github.com/AzizjonKasimov/realistic-human-body-deformation-physics?rev=d03367e321521e42f654fcd50e5e46132f6347d6#d03367e321521e42f654fcd50e5e46132f6347d6"
+version = "0.28.0"
+source = "git+https://github.com/AzizjonKasimov/realistic-human-body-deformation-physics?rev=a51c5e3e8bdd748cd64647f109a90355975c880e#a51c5e3e8bdd748cd64647f109a90355975c880e"
 dependencies = [
  "libm",
  "macroquad",
@@ -439,7 +439,7 @@ dependencies = [
 
 [[package]]
 name = "realistic_physics_fight"
-version = "0.15.1"
+version = "0.16.0"
 dependencies = [
  "macroquad",
  "realistic_physics",

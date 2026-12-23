@@ -1,19 +1,19 @@
 //! A fight: two fighters on the engine, seen from the side and facing each
-//! other, the left one driven by its player's moves, and the right by a
-//! second player's, or by the computer opponent while nobody plays it
-//! (`opponent.rs`). The moves are the engine's: a jab, a cross, a step in
-//! and a step back, and, held, a block, a duck, and a lean back. A punch
-//! goes through the other fighter's open hands and lands on its head; a
-//! held block stops it on the forearms. Blows hurt the fighters as they
-//! hurt bodies in the sandbox, and a blow that turns the head hard enough
-//! knocks a fighter out (the engine's `knockout.rs`): it goes down, lies
-//! limp for longer the harder the blow, and gets up on its own, as a fighter
-//! that falls does (the engine's `rise.rs`). The fight is a bout of rounds
-//! (`bout.rs`): a fighter knocked down gets a referee's count while the
-//! other goes back to its corner, and is knocked out if still down at ten;
-//! three knockdowns end the bout; otherwise more clean punches wins when the
-//! last round ends. Between rounds both fighters go back to their corners.
-//! Once it is over the players may keep fighting, or start afresh, by hand.
+//! other, the left one driven by its player's moves, and the right by a second
+//! player's, or by the computer opponent while nobody plays it
+//! (`opponent.rs`). The moves are the engine's, made by the AI that moves the
+//! fighters (its `ai_fighters.rs`): a jab, a cross, a step in, and a step
+//! back. A punch goes past the other fighter's hands and lands on its head or
+//! its body. Blows hurt the fighters as they hurt bodies in the sandbox, and a
+//! blow that turns the head hard enough knocks a fighter out (the engine's
+//! `knockout.rs`): it goes down, lies limp for longer the harder the blow, and
+//! gets up on its own, as a fighter that falls does (the engine's `rise.rs`).
+//! The fight is a bout of rounds (`bout.rs`): a fighter knocked down gets a
+//! referee's count while the other goes back to its corner, and is knocked out
+//! if still down at ten; three knockdowns end the bout; otherwise more clean
+//! punches wins when the last round ends. Between rounds both fighters go back
+//! to their corners. Once it is over the players may keep fighting, or start
+//! afresh, by hand.
 //!
 //! Kept going, a fight is free (`Game::keep_fighting`): no rounds, no count,
 //! no winner, and arms that never tire, for the fun of it (the user's idea,
@@ -24,8 +24,8 @@ use rp::scenarios::SCENARIO_WIDTH;
 
 use crate::bout::{self, Bell, Bout, Outcome, Rules};
 use crate::camera::Camera;
-use crate::controls::{Act, Hold};
-use crate::opponent::{self, Fighters, Itself, Level, Opponent, Sight};
+use crate::controls::Act;
+use crate::opponent::{Itself, Level, Opponent, Sight};
 use crate::pacing::Pacing;
 use crate::page::{self, Moment};
 
@@ -40,33 +40,17 @@ pub const RIGHT: usize = 1;
 pub const SECOND_PLAYER_IDLE: f64 = 10.0;
 
 /// How far from the ring's middle a fighter may stand, in body heights
-/// between the middle and its hips: two steps back from where it starts.
-/// A step back that would carry it past the ring's edge is not taken.
-pub const RING_HALF: f64 = 0.66;
-/// How far a step carries a fighter, in body heights, as the engine steps
-/// it (its `mover.rs`).
-const STEP: f64 = 0.13;
-/// The same for the fighters the engine's movement AI moves, whose steps are
-/// longer (its `one_ai::STEP_PLACE`): with a hand-written fighter's ring and
-/// step, a second step back from where they start would have been refused
-/// (2026-12-21, the user: "the AI would not want to step back"). A fighter
-/// that far out still stands clear of the world's sides, 1.13 from its middle.
-const AI_RING_HALF: f64 = 0.80;
-const AI_STEP: f64 = 0.17;
+/// between the middle and its hips: two steps back from where it starts, and
+/// clear of the world's sides, 1.13 from its middle. A step back that would
+/// carry it past the ring's edge is not taken.
+pub const RING_HALF: f64 = 0.80;
+/// How far a step carries a fighter, in body heights (the engine's
+/// `one_ai::STEP_PLACE`).
+const STEP: f64 = 0.17;
 
 /// How long real boxers rest between rounds, in seconds: a break rests the
-/// arms of the fighters the engine's movement AI moves as long as that,
-/// however short it is on the clock.
+/// fighters' arms as long as that, however short it is on the clock.
 const BOXERS_BREAK: f64 = 60.0;
-
-/// What the opponent knows of the fighters' bodies, by who moves them.
-fn fighters(materials: &rp::Materials) -> Fighters {
-    if materials.fighters_by_ai {
-        opponent::BY_AI
-    } else {
-        opponent::BY_HAND
-    }
-}
 
 /// Something a fighter's player feels through a controller that rumbles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,10 +100,6 @@ pub struct Game {
     /// The moves each fighter's player pressed since the last step, in
     /// [`Act::ALL`]'s order.
     acts: [[bool; 4]; 2],
-    /// The moves each fighter's player holds, in [`Hold::ALL`]'s order, and
-    /// what each fighter was last told to hold.
-    holds: [[bool; 3]; 2],
-    told: [[bool; 3]; 2],
     /// The step each fighter's player holds, on its key, its button, or a
     /// controller, which it keeps taking, a step at a time, while it is held.
     walking: [Option<Act>; 2],
@@ -151,20 +131,9 @@ impl Game {
     /// a sixth quicker for one fight played alone, as here. The bout trial
     /// plays its many bouts at once without it, where the work kept would
     /// crowd the memory they share.
-    #[cfg(test)]
     pub fn new(seed: u64, level: Level) -> Game {
-        Game::chosen(seed, level, false)
-    }
-
-    /// That game, its fighters moved by the engine's movement AI if
-    /// `ai_moves` (`rp::Materials::fighters_by_ai`, chosen on the page's
-    /// start card): they stand, step, jab, and cross as recorded people
-    /// did, and take no notice of a block, a duck, or a lean back, which no
-    /// AI has learned yet.
-    pub fn chosen(seed: u64, level: Level, ai_moves: bool) -> Game {
         let materials = rp::Materials {
             reuse_soft_work: true,
-            fighters_by_ai: ai_moves,
             ..rp::Materials::default()
         };
         Game::with(seed, level, Rules::default(), materials)
@@ -178,10 +147,6 @@ impl Game {
         let mut earlier = rp::MotionSnapshot::default();
         world.capture_motion(&mut earlier);
         let corners = [LEFT, RIGHT].map(|fighter| world.fighter_stands(fighter).unwrap_or(0.0));
-        let mut bout = Bout::new(rules);
-        if materials.fighters_by_ai {
-            bout.counting = bout::AI_COUNTING_SPEED;
-        }
         let mut game = Game {
             rim: rp::draw::SkinRim::of(&world),
             camera: Camera::default(),
@@ -192,15 +157,13 @@ impl Game {
             running: true,
             muted: false,
             acts: [[false; 4]; 2],
-            holds: [[false; 3]; 2],
-            told: [[false; 3]; 2],
             walking: [None; 2],
             feels: Vec::new(),
-            opponent: Opponent::new(level, seed).with(fighters(&materials)),
+            opponent: Opponent::new(level, seed),
             second_player: None,
             names: [None, None],
             seed,
-            bout,
+            bout: Bout::new(rules),
             corners,
             materials,
         };
@@ -211,13 +174,6 @@ impl Game {
         game
     }
 
-    /// The distances its fighters fight at and how they tire, for the bout
-    /// trial.
-    #[cfg(test)]
-    pub fn fighters(&self) -> Fighters {
-        fighters(&self.materials)
-    }
-
     /// How the fight ended and how many seconds ago, once it has.
     pub fn outcome(&self) -> Option<(Outcome, f64)> {
         self.bout.outcome()
@@ -226,12 +182,6 @@ impl Game {
     /// The computer opponent's level.
     pub fn level(&self) -> Level {
         self.opponent.level()
-    }
-
-    /// Whether the engine's movement AI moves the fighters, which have no
-    /// block, duck, or lean back (`Game::chosen`).
-    pub fn ai_moves(&self) -> bool {
-        self.materials.fighters_by_ai
     }
 
     /// The fight afresh: unhurt fighters where they first stood, the first
@@ -288,21 +238,6 @@ impl Game {
                 Act::Jab | Act::Cross => Moment::Punch,
                 Act::StepIn | Act::StepOut => Moment::Step,
             });
-        }
-    }
-
-    /// Whether `fighter`'s player holds `hold` now.
-    pub fn hold(&mut self, fighter: usize, hold: Hold, held: bool) {
-        self.holds[fighter][hold.index()] = held;
-        if held {
-            self.played(fighter);
-            if fighter == LEFT {
-                page::tell(match hold {
-                    Hold::Block => Moment::Block,
-                    Hold::Duck => Moment::Duck,
-                    Hold::Lean => Moment::Lean,
-                });
-            }
         }
     }
 
@@ -412,18 +347,7 @@ impl Game {
             return false;
         };
         let out = (stands - SCENARIO_WIDTH * 0.5).abs() / rp::world_frame().height;
-        let (half, step) = self.ring();
-        out + step <= half
-    }
-
-    /// How far from the ring's middle a fighter may stand, and how far a step
-    /// carries it, in body heights, for whoever moves the fighters.
-    fn ring(&self) -> (f64, f64) {
-        if self.materials.fighters_by_ai {
-            (AI_RING_HALF, AI_STEP)
-        } else {
-            (RING_HALF, STEP)
-        }
+        out + STEP <= RING_HALF
     }
 
     /// Runs the simulation steps a frame `frame_dt` seconds long brings,
@@ -452,20 +376,14 @@ impl Game {
     /// fighters stand, what the left fighter is doing, and which of its
     /// punches landed on the right fighter on the last step.
     fn sight(&self) -> Sight {
-        let landed = self.world.landed_punches();
-        let on_it = |clean: bool| {
-            landed
-                .iter()
-                .any(|punch| punch.on == RIGHT && bout::clean(punch.struck) == clean)
-        };
         Sight {
             apart: self.apart(),
             them: self.world.fighter_doing(LEFT).unwrap_or_default(),
-            hit: on_it(true),
-            blocked: on_it(false),
-            hit_body: landed
+            hit: self
+                .world
+                .landed_punches()
                 .iter()
-                .any(|punch| punch.on == RIGHT && punch.struck == rp::Struck::Body),
+                .any(|punch| punch.on == RIGHT && bout::clean(punch.struck)),
             their_tiredness: self.tiredness(LEFT),
             tireless: self.bout.free(),
         }
@@ -480,8 +398,7 @@ impl Game {
     }
 
     /// Between rounds both fighters go back to their corners, a step at a
-    /// time, and stand there with their guards let go of; nobody's moves
-    /// count.
+    /// time, and stand there; nobody's moves count.
     fn walk_to_corners(&mut self) {
         for fighter in [LEFT, RIGHT] {
             self.walk_to(fighter, self.corners[fighter]);
@@ -495,34 +412,31 @@ impl Game {
     /// stood over the fighter down, which got up under it.
     fn walk_to_neutral_corner(&mut self, fighter: usize) {
         let side = if fighter == LEFT { -1.0 } else { 1.0 };
-        let (half, step) = self.ring();
-        let edge = SCENARIO_WIDTH * 0.5 + side * (half - 0.5 * step) * rp::world_frame().height;
+        let edge =
+            SCENARIO_WIDTH * 0.5 + side * (RING_HALF - 0.5 * STEP) * rp::world_frame().height;
         self.walk_to(fighter, edge);
     }
 
     /// `fighter` goes to `place` across the world, a step at a time, and
-    /// stands there with its guard let go of; its player's moves do not
-    /// count.
+    /// stands there; its player's moves do not count.
     fn walk_to(&mut self, fighter: usize, place: f64) {
         self.acts[fighter] = [false; 4];
-        self.holds[fighter] = [false; 3];
         let (Some(stands), Some(doing)) = (
             self.world.fighter_stands(fighter),
             self.world.fighter_doing(fighter),
         ) else {
             return;
         };
-        if doing.fallen || doing.step.is_some() || doing.lean > 0.2 || doing.duck > 0.2 {
+        if doing.fallen || doing.step.is_some() {
             return;
         }
         let height = rp::world_frame().height;
         let middle = SCENARIO_WIDTH * 0.5;
         // How far nearer the ring's middle than that place it stands.
         let ahead = ((place - middle).abs() - (stands - middle).abs()) / height;
-        let (_, step) = self.ring();
-        if ahead > 0.5 * step {
+        if ahead > 0.5 * STEP {
             self.acts[fighter][Act::StepOut.index()] = true;
-        } else if ahead < -0.5 * step {
+        } else if ahead < -0.5 * STEP {
             self.acts[fighter][Act::StepIn.index()] = true;
         }
     }
@@ -544,14 +458,10 @@ impl Game {
             // The referee counts over the fighter down, which gets up on its
             // own, while the other waits in its corner.
             self.acts[count.down] = [false; 4];
-            self.holds[count.down] = [false; 3];
             self.walk_to_neutral_corner(1 - count.down);
-        } else if !self.second_player_plays() {
-            // Once the fight is over the opponent stops, its guard let go
-            // of, and stands in its stance.
-            if self.bout.outcome().is_some() {
-                self.holds[RIGHT] = [false; 3];
-            } else if self.bout.free() && self.world.fighter_fallen(LEFT) {
+        } else if !self.second_player_plays() && self.bout.outcome().is_none() {
+            // Once the fight is over the opponent stops.
+            if self.bout.free() && self.world.fighter_fallen(LEFT) {
                 // Nobody counts in a free fight, but the opponent gives the
                 // player the same room to get up, and starts afresh after.
                 self.opponent.new_round();
@@ -562,41 +472,16 @@ impl Game {
                     room_behind: self.room_behind(RIGHT),
                     tiredness: self.tiredness(RIGHT),
                 };
-                let wish = self.opponent.tick(dt, self.sight(), me);
-                self.holds[RIGHT] = wish.holds;
-                if let Some(act) = wish.act {
+                if let Some(act) = self.opponent.tick(dt, self.sight(), me) {
                     self.acts[RIGHT][act.index()] = true;
                 }
             }
         }
-        // Every move reaches the engine in the step's input, a hold's start
-        // and end too: the step notes which arms already lie across the
-        // other fighter before any move changes what they do, and two
-        // fighters stepping in at once share the room between them.
+        // Every move reaches the engine in the step's input: the step notes
+        // which arms already lie across the other fighter before any move
+        // changes what they do.
         let mut moves: Vec<(usize, rp::Move)> = Vec::new();
         for fighter in [LEFT, RIGHT] {
-            // A punch opens the guard until it is back, for either fighter:
-            // the forearm that stays up beside a punch otherwise stopped
-            // every answer, and blocking while punching beat every level of
-            // the opponent, which drops its guard to punch.
-            let punching = self.acts[fighter][Act::Jab.index()]
-                || self.acts[fighter][Act::Cross.index()]
-                || self
-                    .world
-                    .fighter_doing(fighter)
-                    .is_some_and(|doing| doing.punch.is_some());
-            for hold in Hold::ALL {
-                let held = self.holds[fighter][hold.index()] && !(hold == Hold::Block && punching);
-                if held != self.told[fighter][hold.index()] {
-                    self.told[fighter][hold.index()] = held;
-                    let made = match hold {
-                        Hold::Block => rp::Move::Block(held),
-                        Hold::Duck => rp::Move::Duck(held),
-                        Hold::Lean => rp::Move::LeanBack(held),
-                    };
-                    moves.push((fighter, made));
-                }
-            }
             let acts = std::mem::take(&mut self.acts[fighter]);
             let pressed = |act: Act| acts[act.index()];
             let step = if pressed(Act::StepIn) {
@@ -620,7 +505,7 @@ impl Game {
                     .map(|made| (fighter, made)),
             );
         }
-        // Each fighter is told at most three holds, a step, and a punch.
+        // Each fighter is told at most a step and a punch.
         debug_assert!(moves.len() <= rp::MOVES_A_STEP);
         self.step_world(&moves);
         moves
@@ -655,7 +540,7 @@ impl Game {
                     .extend([Feel::Landed(punch.by), Feel::Hit(punch.on)]);
             }
         }
-        if self.ai_moves() && matches!(self.bout.stage(), bout::Stage::Break(_)) {
+        if matches!(self.bout.stage(), bout::Stage::Break(_)) {
             // The break's seconds each rest the arms as their share of a
             // boxer's minute does. Left to the seconds alone, a break gave
             // back one or two points in a hundred of the arms' strength, the
@@ -708,6 +593,7 @@ fn new_fighters(materials: rp::Materials) -> rp::World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::opponent::REACH;
 
     fn steps(game: &mut Game, count: usize) {
         for _ in 0..count {
@@ -716,24 +602,8 @@ mod tests {
     }
 
     /// A fight between two players, so that the right fighter moves only as
-    /// the test says, with the left fighter a step in, in reach.
-    fn in_reach() -> Game {
-        let mut game = Game::new(1, Level::Normal);
-        game.second_player_joins();
-        game.press(LEFT, Act::StepIn);
-        steps(&mut game, 30);
-        game.second_player_joins();
-        game
-    }
-
-    /// A fight whose fighters the engine's movement AI moves, between two
-    /// players, so that the right fighter moves only as the test says.
-    fn moved_by_ai(rules: Rules) -> Game {
-        let materials = rp::Materials {
-            reuse_soft_work: true,
-            fighters_by_ai: true,
-            ..rp::Materials::default()
-        };
+    /// the test says.
+    fn between_two(rules: Rules, materials: rp::Materials) -> Game {
         let mut game = Game::with(1, Level::Normal, rules, materials);
         game.second_player_joins();
         game
@@ -741,9 +611,11 @@ mod tests {
 
     /// The player walks in on the other fighter, a step pressed every half
     /// second, until it stops short of it, the distance read only between
-    /// steps: read during one, with the step counted as taken, a fighter the
-    /// one AI moves read 0.55 apart and stood 0.65 once its step was over.
+    /// steps: read during one, with the step counted as taken, a fighter
+    /// read 0.55 apart and stood 0.65 once its step was over.
     fn walk_in(game: &mut Game) {
+        // The AI takes the fighters after a second standing in their stance.
+        steps(game, 70);
         for _ in 0..16 {
             let stepping = game
                 .world
@@ -754,9 +626,7 @@ mod tests {
                     break;
                 }
                 // Near enough already: let the step end rather than press
-                // another. Pressed again mid-step, the faster steps of engine
-                // v0.24's AI carried its fighter into the other's, 0.13 body
-                // heights apart, where the two tangled and it fell.
+                // another.
             } else {
                 game.press(LEFT, Act::StepIn);
             }
@@ -764,35 +634,28 @@ mod tests {
             game.second_player_joins();
         }
         steps(game, 60);
+        game.second_player_joins();
     }
 
-    /// With the AI moving the fighters, the player walks in on a fighter
-    /// standing still, stopping short of it, and its cross lands and counts,
-    /// hard enough for the AI's own punches (`bout::AI_COUNTING_SPEED`);
-    /// a block, which no AI has learned, changes nothing. (Left out for the
-    /// AIs of engines v0.23 and v0.24, of which one fell walking in and the
-    /// other stopped nearer than asked.)
-    #[test]
-    fn with_ai_moves_a_cross_lands_and_counts() {
-        let mut game = moved_by_ai(Rules::default());
-        assert!(game.ai_moves());
-        // The AI takes the fighters after a second standing in their stance.
-        steps(&mut game, 70);
+    /// A fight between two players, the left fighter walked in on the right.
+    fn in_reach() -> Game {
+        let mut game = between_two(Rules::default(), rp::Materials::default());
         walk_in(&mut game);
+        game
+    }
+
+    /// The player walks in on a fighter standing still, stopping short of
+    /// it, and its cross lands, bruises it, and counts, hard enough
+    /// (`bout::COUNTING_SPEED`).
+    #[test]
+    fn a_cross_lands_and_counts() {
+        let mut game = in_reach();
         assert!(
             (0.48..0.58).contains(&game.apart()),
             "walked in, the fighters stand {:.2} body heights apart",
             game.apart()
         );
-        game.hold(RIGHT, Hold::Block, true);
-        steps(&mut game, 2);
-        assert!(
-            !game
-                .world
-                .fighter_doing(RIGHT)
-                .is_some_and(|doing| doing.blocking),
-            "a fighter the AI moves blocked"
-        );
+        let bruises = game.world.stats().contusion_events;
         game.press(LEFT, Act::Cross);
         steps(&mut game, 90);
         assert!(
@@ -800,102 +663,25 @@ mod tests {
             "the cross did not count: clean punches {:?}",
             game.bout.clean()
         );
+        assert!(
+            game.world.stats().contusion_events > bruises,
+            "the cross bruised nothing"
+        );
         assert!(!game.world.fighter_fallen(LEFT), "the player fell");
     }
 
-    /// With the AI moving the fighters, the buttons for a block, a duck,
-    /// and a lean back are left out.
+    /// A player who walks in and throws crosses wins a short bout on clean
+    /// punches against one who stands.
     #[test]
-    fn with_ai_moves_the_hold_buttons_are_left_out() {
-        let layout = crate::hud::Layout::without_buttons(1280.0, 720.0, true).without_holds();
-        assert!(layout
-            .buttons
-            .iter()
-            .all(|(button, _)| !matches!(button, crate::controls::Button::Hold(..))));
-        assert_eq!(
-            layout.buttons.len(),
-            4,
-            "step in, step back, jab, and cross"
+    fn a_fight_can_be_won() {
+        let mut game = between_two(
+            Rules {
+                rounds: 1,
+                round_seconds: 15.0,
+                break_seconds: 1.0,
+            },
+            rp::Materials::default(),
         );
-    }
-
-    /// With the AI moving the fighters, a phone's BLOCK, DUCK, and LEAN
-    /// BACK, whose buttons its page then leaves out, do nothing: held on a
-    /// phone on each side and read as the game reads phones, they reach
-    /// neither the fighters nor the engine, while a phone's jab still does.
-    /// In Classic the same phones hold all three.
-    #[test]
-    fn with_ai_moves_a_phones_holds_are_left_out() {
-        use crate::pads::{standard, tests::phone, Pads};
-        use macroquad::prelude::KeyCode;
-        // BLOCK, DUCK, and LEAN BACK held, then JAB pressed too, as
-        // phones.js sends them.
-        let holds = [standard::R1, standard::DOWN, standard::UP];
-        let holds_and_jab = [standard::R1, standard::DOWN, standard::UP, standard::LEFT];
-        let no_keys = crate::controls::Keys {
-            pressed: |_: KeyCode| false,
-            down: |_: KeyCode| false,
-        };
-        for ai_moves in [true, false] {
-            let mut game = if ai_moves {
-                moved_by_ai(Rules::default())
-            } else {
-                Game::new(1, Level::Normal)
-            };
-            let mut pads = Pads::default();
-            // As `main.rs` sets it each frame.
-            pads.phone_holds_left_out = game.ai_moves();
-            let mut frame = |buttons: &[u32]| {
-                let read = pads.read(&[phone(32, LEFT, buttons), phone(33, RIGHT, buttons)]);
-                let intents = crate::controls::intents_from(&[], &[], &no_keys, &read);
-                crate::apply(&mut game, &intents);
-                (intents.holds, game.step())
-            };
-            let is_hold = |made: &rp::Move| {
-                matches!(
-                    made,
-                    rp::Move::Block(_) | rp::Move::Duck(_) | rp::Move::LeanBack(_)
-                )
-            };
-            let (held, told) = frame(&holds);
-            let told_holds: Vec<_> = told.iter().filter(|(_, made)| is_hold(made)).collect();
-            if ai_moves {
-                assert_eq!(
-                    held, [[false; 3]; 2],
-                    "the phones' holds reached the fighters"
-                );
-                assert!(told_holds.is_empty(), "the engine was told {told_holds:?}");
-            } else {
-                assert_eq!(held, [[true; 3]; 2], "in Classic the phones held {held:?}");
-                assert_eq!(
-                    told_holds.len(),
-                    6,
-                    "in Classic the engine was told {told:?}"
-                );
-            }
-            let (_, told) = frame(&holds_and_jab);
-            let jabs = told
-                .iter()
-                .filter(|(_, made)| matches!(made, rp::Move::Jab))
-                .count();
-            assert_eq!(jabs, 2, "the phones' jabs: the engine was told {told:?}");
-            assert!(
-                !ai_moves || !told.iter().any(|(_, made)| is_hold(made)),
-                "the engine was told {told:?}"
-            );
-        }
-    }
-
-    /// With the AI moving the fighters, a player who walks in and throws
-    /// crosses wins a short bout on clean punches against one who stands.
-    #[test]
-    fn with_ai_moves_a_fight_can_be_won() {
-        let mut game = moved_by_ai(Rules {
-            rounds: 1,
-            round_seconds: 15.0,
-            break_seconds: 1.0,
-        });
-        steps(&mut game, 70);
         walk_in(&mut game);
         for _ in 0..15 * 60 {
             if game.outcome().is_some() {
@@ -927,76 +713,55 @@ mod tests {
         );
     }
 
-    /// The player's cross lands on the other fighter and bruises it.
-    #[test]
-    fn the_players_cross_lands() {
-        let mut game = in_reach();
-        game.press(LEFT, Act::Cross);
-        steps(&mut game, 45);
-        assert!(
-            game.world.stats().contusion_events > 0,
-            "the cross bruised nothing"
-        );
-    }
-
     /// From where the fighters start, a step apart, a punch falls short:
     /// the player has to step in first.
     #[test]
     fn a_punch_from_where_the_fighters_start_falls_short() {
-        let mut game = Game::new(1, Level::Normal);
-        game.second_player_joins();
-        steps(&mut game, 10);
+        let mut game = between_two(Rules::default(), rp::Materials::default());
+        steps(&mut game, 70);
+        let bruises = game.world.stats().contusion_events;
         game.press(LEFT, Act::Cross);
-        steps(&mut game, 45);
+        for _ in 0..60 {
+            game.step();
+            assert!(
+                game.world.landed_punches().is_empty(),
+                "a cross from out of reach landed"
+            );
+        }
         assert_eq!(
             game.world.stats().contusion_events,
-            0,
-            "a cross from out of reach landed"
+            bruises,
+            "a cross from out of reach bruised something"
         );
     }
 
-    /// Leaning back while the other fighter's punch comes, the player is
-    /// not touched.
-    #[test]
-    fn leaning_back_makes_a_punch_fall_short() {
-        let mut game = in_reach();
-        game.hold(LEFT, Hold::Lean, true);
-        steps(&mut game, 25);
-        game.press(RIGHT, Act::Cross);
-        steps(&mut game, 45);
-        assert_eq!(
-            game.world.stats().contusion_events,
-            0,
-            "the punch reached the leaning fighter"
-        );
-    }
-
-    /// A fighter steps back no further than the ring's edge, and forward no
-    /// nearer the other than fighters stand.
+    /// A fighter steps back no further than the ring's edge, give or take
+    /// what its feet land off the place a step aims for (0.82 of 0.80 body
+    /// heights), and forward no nearer the other than it has room to punch.
     #[test]
     fn the_ring_and_the_other_fighter_bound_a_fighters_steps() {
-        let mut game = Game::new(1, Level::Normal);
-        game.second_player_joins();
+        let mut game = between_two(Rules::default(), rp::Materials::default());
         let middle = SCENARIO_WIDTH * 0.5;
         let height = rp::world_frame().height;
         let out = |game: &Game| (middle - game.world.fighter_stands(LEFT).unwrap()) / height;
+        steps(&mut game, 70);
         for _ in 0..5 {
             game.press(LEFT, Act::StepOut);
-            steps(&mut game, 30);
+            steps(&mut game, 90);
             game.second_player_joins();
         }
         assert!(
-            out(&game) <= RING_HALF && out(&game) > RING_HALF - STEP,
+            (out(&game) - RING_HALF).abs() < 0.04 && !game.room_behind(LEFT),
             "stepping back five times, the fighter stands {:.2} body heights from the middle",
             out(&game)
         );
         for _ in 0..8 {
             game.press(LEFT, Act::StepIn);
-            steps(&mut game, 30);
+            steps(&mut game, 90);
             game.second_player_joins();
         }
         assert!(
-            (0.49..0.53).contains(&game.apart()),
+            (0.42..0.58).contains(&game.apart()),
             "stepping in eight times, the fighters stand {:.2} body heights apart",
             game.apart()
         );
@@ -1008,11 +773,16 @@ mod tests {
     fn the_opponent_comes_in_and_punches() {
         let mut game = Game::new(5, Level::Normal);
         let started = game.apart();
-        let mut nearest = started;
+        let (mut nearest, mut landed) = (started, false);
         for _ in 0..12 * 60 {
             game.step();
             nearest = nearest.min(game.apart());
-            if game.world.stats().contusion_events > 0 {
+            landed |= game
+                .world
+                .landed_punches()
+                .iter()
+                .any(|punch| punch.by == RIGHT);
+            if landed {
                 break;
             }
         }
@@ -1020,25 +790,20 @@ mod tests {
             nearest < started - 0.1,
             "the opponent never stepped in from {started:.2} body heights"
         );
-        assert!(
-            game.world.stats().contusion_events > 0,
-            "the opponent landed nothing in twelve seconds"
-        );
+        assert!(landed, "the opponent landed nothing in twelve seconds");
     }
 
     /// The engine's settings with the knockout limit lowered so that a
     /// landed cross knocks a fighter out, as the engine's own knockout tests
-    /// lower it: at the real limit knockouts are rare, as in real fights.
+    /// lower it: at the real limit knockouts are rare, as in real fights. How
+    /// long it lies limp does not go by how hard the cross was, so that it is
+    /// up again in time.
     fn easy_knockouts() -> rp::Materials {
-        let mut materials = rp::Materials::default();
-        materials.knockout_turn = 10.0;
-        materials
-    }
-
-    /// A fight against an opponent of `level` whose decisions follow from
-    /// `seed`, with the knockout limit lowered (`easy_knockouts`).
-    fn knockouts_easy(seed: u64) -> Game {
-        Game::with(seed, Level::Normal, Rules::default(), easy_knockouts())
+        rp::Materials {
+            knockout_turn: 10.0,
+            knockout_more_seconds: 0.0,
+            ..rp::Materials::default()
+        }
     }
 
     /// The player's cross knocks the other fighter down, knocked out: the
@@ -1048,11 +813,8 @@ mod tests {
     /// the knockdown is counted against it.
     #[test]
     fn a_knockdown_is_counted_and_the_fighter_gets_up() {
-        let mut game = knockouts_easy(1);
-        game.second_player_joins();
-        game.press(LEFT, Act::StepIn);
-        steps(&mut game, 40);
-        game.second_player_joins();
+        let mut game = between_two(Rules::default(), easy_knockouts());
+        walk_in(&mut game);
         let stood = game.world.fighter_stands(LEFT);
         game.press(LEFT, Act::Cross);
         let mut counted = false;
@@ -1101,13 +863,15 @@ mod tests {
     }
 
     /// A fighter still down at the count of ten is knocked out and the
-    /// fight is over; the opponent that knocked it out stops: it lets go of
-    /// whatever it held and throws nothing more.
+    /// fight is over; the opponent that knocked it out stops and throws
+    /// nothing more.
     #[test]
     fn still_down_at_ten_ends_the_fight_and_the_opponent_stops() {
-        let mut materials = easy_knockouts();
-        // Out for long enough that the count reaches ten.
-        materials.knockout_seconds = 30.0;
+        let materials = rp::Materials {
+            // Out for long enough that the count reaches ten.
+            knockout_seconds: 30.0,
+            ..easy_knockouts()
+        };
         let mut game = Game::with(5, Level::Normal, Rules::default(), materials);
         for _ in 0..30 * 60 {
             game.step();
@@ -1122,16 +886,9 @@ mod tests {
             matches!(outcome, Outcome::KnockedOut { down: LEFT, .. }),
             "{outcome:?}"
         );
-        // A step it was in the middle of finishes.
-        steps(&mut game, 50);
         for step in 0..180 {
-            game.step();
-            assert_eq!(game.holds[RIGHT], [false; 3], "it held something");
-            assert_ne!(
-                game.world.striking_body(),
-                Some(RIGHT),
-                "it threw a punch {step} steps on"
-            );
+            let moves = game.step();
+            assert!(moves.is_empty(), "it did {moves:?} {step} steps on");
         }
     }
 
@@ -1211,7 +968,7 @@ mod tests {
                 if down_for == 180 {
                     knockdowns += 1;
                     assert!(
-                        game.apart() > opponent::BY_HAND.reach,
+                        game.apart() > REACH,
                         "it stood {:.2} body heights from the player down",
                         game.apart()
                     );
@@ -1243,7 +1000,7 @@ mod tests {
         let stood = game.stands(RIGHT);
         steps(&mut game, 10 * 60);
         assert!(
-            (game.stands(RIGHT) - stood).abs() < 0.01,
+            (game.stands(RIGHT) - stood).abs() < 0.03,
             "left alone it moved from {stood:.3} to {:.3}",
             game.stands(RIGHT)
         );
@@ -1253,7 +1010,7 @@ mod tests {
             if step % 40 == 0 {
                 game.press(
                     LEFT,
-                    if game.apart() > 0.62 {
+                    if game.apart() > 0.56 {
                         Act::StepIn
                     } else {
                         Act::Cross
@@ -1278,49 +1035,31 @@ mod tests {
         assert!(!game.world.fighter_fallen(RIGHT), "it never got up");
     }
 
-    /// Between rounds the arms of the fighters the engine's movement AI
-    /// moves get back what a boxer's do in a minute, most of what they lost,
-    /// however short the break is on the clock; a break of the hand-written
-    /// fighters gives back only what its own seconds do.
+    /// Between rounds the fighters' arms get back what a boxer's do in a
+    /// minute, most of what they lost, however short the break is on the
+    /// clock.
     #[test]
-    fn a_break_rests_the_ais_arms_as_a_boxers_minute_does() {
-        // How much of the strength the player's arms lost in a round they
-        // get back in the break after it.
-        let given_back = |ai_moves: bool| {
-            let rules = Rules {
-                rounds: 2,
-                round_seconds: 10.0,
-                break_seconds: 3.0,
-            };
-            let materials = rp::Materials {
-                fighters_by_ai: ai_moves,
-                ..rp::Materials::default()
-            };
-            let mut game = Game::with(1, Level::Normal, rules, materials);
-            game.world.set_setting("muscle_fatigue", "120").unwrap();
-            let mut lost = 0.0;
-            loop {
-                game.second_player_joins();
-                match game.bout.stage() {
-                    bout::Stage::Round(1) => {
-                        game.press(LEFT, Act::Cross);
-                        lost = game.tiredness(LEFT);
-                    }
-                    bout::Stage::Break(_) => {}
-                    _ => return (lost, 1.0 - game.tiredness(LEFT) / lost),
-                }
-                game.step();
-            }
+    fn a_break_rests_the_arms_as_a_boxers_minute_does() {
+        let rules = Rules {
+            rounds: 2,
+            round_seconds: 10.0,
+            break_seconds: 3.0,
         };
-        let (lost, back) = given_back(true);
+        let mut game = between_two(rules, rp::Materials::default());
+        game.world.set_setting("muscle_fatigue", "120").unwrap();
+        let mut lost = 0.0;
+        while !matches!(game.bout.stage(), bout::Stage::Round(2)) {
+            game.second_player_joins();
+            if game.bout.stage() == bout::Stage::Round(1) {
+                game.press(LEFT, Act::Cross);
+                lost = game.tiredness(LEFT);
+            }
+            game.step();
+        }
+        let back = 1.0 - game.tiredness(LEFT) / lost;
         assert!(
             lost > 0.05 && (0.5..0.95).contains(&back),
             "of {lost:.3} lost, the break gave back {back:.2}"
-        );
-        let (lost, back) = given_back(false);
-        assert!(
-            lost > 0.05 && back < 0.3,
-            "by hand, of {lost:.3} lost, the break gave back {back:.2}"
         );
     }
 
@@ -1341,14 +1080,15 @@ mod tests {
     }
 
     /// A step held, on its key, its button, or a controller, keeps stepping,
-    /// a step at a time: back to the ring's edge, two steps behind, then in
-    /// toward the other fighter; once let go, it takes no more.
+    /// a step at a time: in toward the other fighter, then back to the ring's
+    /// edge; once let go, it takes no more.
     #[test]
     fn a_held_step_keeps_stepping() {
-        let mut game = Game::new(1, Level::Normal);
+        let mut game = between_two(Rules::default(), rp::Materials::default());
+        steps(&mut game, 70);
         // Holds a step for `count` steps and says how many it took.
         let walk = |game: &mut Game, toward: bool, away: bool, count: usize| {
-            let (mut taken, mut stepping) = (0, false);
+            let (mut taken, mut last) = (0, None);
             for _ in 0..count {
                 game.second_player_joins();
                 game.walk(LEFT, toward, away);
@@ -1356,23 +1096,28 @@ mod tests {
                 let now = game
                     .world
                     .fighter_doing(LEFT)
-                    .is_some_and(|doing| doing.step.is_some());
-                taken += usize::from(now && !stepping);
-                stepping = now;
+                    .and_then(|doing| doing.step)
+                    .map(|step| step.progress);
+                let begins = now.is_some_and(|now| last.is_none_or(|last| now < last));
+                taken += usize::from(begins);
+                last = now;
             }
             taken
         };
-        let back = walk(&mut game, false, true, 240);
-        assert_eq!(back, 2, "held back for four seconds, it took {back} steps");
-        assert!(
-            !game.room_behind(LEFT),
-            "it stopped short of the ring's edge"
-        );
         let toward = walk(&mut game, true, false, 240);
         assert!(
             toward >= 3,
             "held toward the other fighter for four seconds, it took {toward} steps"
         );
+        let back = walk(&mut game, false, true, 360);
+        assert!(back >= 2, "held back for six seconds, it took {back} steps");
+        assert!(
+            !game.room_behind(LEFT),
+            "it stopped short of the ring's edge"
+        );
+        walk(&mut game, true, false, 30);
+        // The step it was in the middle of ends.
+        walk(&mut game, false, false, 90);
         let after = walk(&mut game, false, false, 120);
         assert_eq!(after, 0, "it kept stepping once let go");
     }
@@ -1383,9 +1128,8 @@ mod tests {
     fn a_second_player_takes_over_and_hands_back() {
         let mut game = Game::new(1, Level::Normal);
         assert!(!game.second_player_plays());
-        game.hold(RIGHT, Hold::Block, true);
+        game.press(RIGHT, Act::Jab);
         assert!(game.second_player_plays());
-        game.hold(RIGHT, Hold::Block, false);
         steps(&mut game, (SECOND_PLAYER_IDLE * 60.0) as usize + 1);
         assert!(!game.second_player_plays());
     }

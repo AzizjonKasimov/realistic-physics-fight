@@ -12,12 +12,6 @@
 // (src/pads.rs, PadKind::Phone), through the page's controller records
 // (index.html, gamePads), and asks for each player's name for its tag
 // (src/page.rs, pad_name).
-//
-// Each phone hears the start card's Moves choice as it joins and whenever it
-// changes (setMoves): with Moves: AI, whose fighters have no block, duck, or
-// lean back yet, it shows only IN, BACK, JAB, and CROSS (pad.html), and the
-// game takes no notice of a phone's block, duck, or lean back (src/pads.rs,
-// phone_holds_left_out).
 (function () {
   "use strict";
 
@@ -30,14 +24,13 @@
   // What each bit of a phone's message means (pad.html, BUTTONS), turned
   // into the standard layout's buttons the game reads (src/pads.rs,
   // standard): a step in goes toward the other fighter, which is right for
-  // the left fighter and left for the right one; lean back and duck are up
-  // and down; jab, cross, and block are the left face button, the top one,
-  // and R1.
-  const STANDARD = { left: 2, top: 3, r1: 5, up: 12, down: 13, padLeft: 14, padRight: 15 };
+  // the left fighter and left for the right one; jab and cross are the left
+  // face button and the top one.
+  const STANDARD = { left: 2, top: 3, padLeft: 14, padRight: 15 };
   function standardButtons(side, held) {
     const toward = side === 0 ? STANDARD.padRight : STANDARD.padLeft;
     const away = side === 0 ? STANDARD.padLeft : STANDARD.padRight;
-    const buttons = [toward, away, STANDARD.up, STANDARD.down, STANDARD.left, STANDARD.top, STANDARD.r1];
+    const buttons = [toward, away, STANDARD.left, STANDARD.top];
     let bits = 0;
     buttons.forEach(function (button, index) {
       if (held & (1 << index)) {
@@ -64,9 +57,6 @@
   let state = "off";
   let problem = "";
   let joinUrl = "";
-  // The moves the fighters make, as the start card has them: "classic", or
-  // "ai" for the engine's movement AI (index.html tells it, setMoves).
-  let moves = "classic";
 
   function snapshot() {
     return {
@@ -223,11 +213,11 @@
           held: 0,
           heard: performance.now()
         };
-        send(conn, { t: "hello", side: SIDES[side], name: players[side].name, moves: moves });
+        send(conn, { t: "hello", side: SIDES[side], name: players[side].name });
         event("phone-joined");
         tell();
       } else if (message.t === "s" && side >= 0 && players[side] && players[side].conn === conn) {
-        players[side].held = (Number(message.b) | 0) & 127;
+        players[side].held = (Number(message.b) | 0) & 15;
         players[side].heard = performance.now();
       }
     });
@@ -288,22 +278,6 @@
     return player ? player.name : "";
   }
 
-  // The start card's Moves choice, "classic" or "ai", told to every phone
-  // that has joined when it changes: a phone shows only the buttons these
-  // moves have (pad.html).
-  function setMoves(chosen) {
-    const now = chosen === "ai" ? "ai" : "classic";
-    if (now === moves) {
-      return;
-    }
-    moves = now;
-    players.forEach(function (player) {
-      if (player) {
-        send(player.conn, { t: "moves", moves: moves });
-      }
-    });
-  }
-
   // The QR code for the link, as an SVG that grows to the box it is put in.
   function qrSvg(text) {
     if (typeof qrcode !== "function" || !text) {
@@ -326,7 +300,6 @@
     records: records,
     rumble: rumble,
     nameOf: nameOf,
-    setMoves: setMoves,
     qrSvg: qrSvg,
     watch: function (watch) {
       watchers.push(watch);

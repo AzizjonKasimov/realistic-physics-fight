@@ -110,20 +110,11 @@
     gap: 14px;
     touch-action: none;
   }
-  .moves, .punches {
+  .steps, .punches {
     display: grid;
+    grid-template-columns: 1fr 1fr;
     gap: 10px;
     min-height: 0;
-  }
-  .moves {
-    grid-template-columns: repeat(3, 1fr);
-    grid-template-rows: repeat(3, 1fr);
-    grid-template-areas: ". lean ." "left . right" ". duck .";
-  }
-  .punches {
-    grid-template-columns: 1fr 1fr;
-    grid-template-rows: 1.4fr 1fr;
-    grid-template-areas: "jab cross" "block block";
   }
   .key {
     display: flex;
@@ -144,26 +135,6 @@
   .key .arrow { font-size: 26px; line-height: 1; }
   .key.down { background: var(--fighter); color: #1a1408; border-color: var(--fighter); }
   .punch { font-size: 22px; border-color: var(--fighter); }
-  .lean { grid-area: lean; }
-  .duck { grid-area: duck; }
-  .left { grid-area: left; }
-  .right { grid-area: right; }
-  .jab { grid-area: jab; }
-  .cross { grid-area: cross; }
-  .block { grid-area: block; }
-  /* Moves: AI (showMoves below): its fighters have no lean back, duck, or
-     block yet, so those buttons go, and BACK and IN, then JAB and CROSS,
-     sit side by side, each as tall as its half. */
-  #pad.ai-moves .lean, #pad.ai-moves .duck, #pad.ai-moves .block { display: none; }
-  #pad.ai-moves .moves {
-    grid-template-columns: 1fr 1fr;
-    grid-template-rows: 1fr;
-    grid-template-areas: "left right";
-  }
-  #pad.ai-moves .punches {
-    grid-template-rows: 1fr;
-    grid-template-areas: "jab cross";
-  }
   /* On an upright phone the two halves stack: turning it sideways is
      better, which the hint says. */
   @media (orientation: portrait) {
@@ -195,16 +166,13 @@
     </div>
     <p class="hint">Tip: turn your phone sideways.</p>
     <div class="halves">
-      <div class="moves">
-        <div class="key lean" data-button="lean"><span class="arrow">▲</span>LEAN BACK</div>
+      <div class="steps">
         <div class="key left" data-button="left"><span class="arrow">◀</span><span class="label">BACK</span></div>
         <div class="key right" data-button="right"><span class="arrow">▶</span><span class="label">IN</span></div>
-        <div class="key duck" data-button="duck"><span class="arrow">▼</span>DUCK</div>
       </div>
       <div class="punches">
-        <div class="key punch jab" data-button="jab">JAB</div>
-        <div class="key punch cross" data-button="cross">CROSS</div>
-        <div class="key block" data-button="block">BLOCK</div>
+        <div class="key punch" data-button="jab">JAB</div>
+        <div class="key punch" data-button="cross">CROSS</div>
       </div>
     </div>
   </section>
@@ -218,8 +186,8 @@
 
     // What each bit of a message to the screen means (phones.js turns them
     // into a controller's buttons): a step in toward the other fighter, a
-    // step back, lean back, duck, jab, cross, and block.
-    const BUTTONS = ["in", "back", "lean", "duck", "jab", "cross", "block"];
+    // step back, a jab, and a cross.
+    const BUTTONS = ["in", "back", "jab", "cross"];
     // How often the phone tells the screen what is held even when nothing
     // changed, so the screen knows it is still there (phones.js, SILENT_MS).
     const BEAT_MS = 300;
@@ -411,13 +379,10 @@
         document.querySelector(".left").dataset.button = towardRight ? "back" : "in";
         document.querySelector(".right .label").textContent = towardRight ? "IN" : "BACK";
         document.querySelector(".left .label").textContent = towardRight ? "BACK" : "IN";
-        showMoves(message.moves);
         show("pad");
         beat = setInterval(sendHeld, BEAT_MS);
         sendHeld();
         keepAwake();
-      } else if (message.t === "moves") {
-        showMoves(message.moves);
       } else if (message.t === "full") {
         stop();
         note("Both fighters are taken", "Two players are already in. Watch the big screen!", false);
@@ -471,24 +436,6 @@
       update();
     }
 
-    // The buttons the big screen's moves have, as its start card has them
-    // (phones.js): with Moves: AI ("ai"), whose fighters have no lean back,
-    // duck, or block yet, only IN, BACK, JAB, and CROSS show, and a finger
-    // still on a button that goes lets it go. Classic, or a screen that
-    // does not say, shows all seven.
-    const controller = document.getElementById("pad");
-    function showMoves(moves) {
-      const ai = moves === "ai";
-      controller.classList.toggle("ai-moves", ai);
-      if (ai) {
-        keys.forEach(function (key) {
-          if (["lean", "duck", "block"].indexOf(key.dataset.button) >= 0) {
-            key.pointers = new Set();
-          }
-        });
-        update();
-      }
-    }
     keys.forEach(function (key) {
       key.pointers = new Set();
       key.addEventListener("pointerdown", function (event) {

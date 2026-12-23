@@ -3,26 +3,22 @@
 //! is held on it into the fighters' moves, as `controls.rs` turns the keys.
 //!
 //! The D-pad or the left stick steps toward the other fighter and away from
-//! it, leans back (up), and ducks (down); a step direction held keeps
-//! stepping, a step at a time. The left trigger (L2, LT) jabs with the
-//! front hand and the right trigger (R2, RT) crosses with the back hand, as
-//! the left face button (square, X) and the top one (triangle, Y) do too
-//! (the user's choice, 2026-11-17, after playing: the triggers are the two
-//! fists); either shoulder button (R1 or L1, RB or LB) blocks while held.
-//! The start button (OPTIONS, MENU) pauses. Once a fight is over the bottom
-//! face button (cross, A) fights again and the right one (circle, B) keeps
-//! fighting. The select button (CREATE, VIEW) moves the controller to the
-//! other fighter. The first controller plays the left fighter and a second
-//! the right; the keyboard keeps both of its halves.
+//! it; held, it keeps stepping, a step at a time. The left trigger (L2, LT)
+//! jabs with the front hand and the right trigger (R2, RT) crosses with the
+//! back hand, as the left face button (square, X) and the top one (triangle,
+//! Y) do too (the user's choice, 2026-11-17, after playing: the triggers are
+//! the two fists). The start button (OPTIONS, MENU) pauses. Once a fight is
+//! over the bottom face button (cross, A) fights again and the right one
+//! (circle, B) keeps fighting. The select button (CREATE, VIEW) moves the
+//! controller to the other fighter. The first controller plays the left
+//! fighter and a second the right; the keyboard keeps both of its halves.
 //!
 //! A phone that joined from the page's QR code (`web/phones.js`) comes in
 //! as a controller too, with the fighter the page gave it: it plays that
 //! fighter whatever else is connected, and its presses never change whose
-//! buttons the screen shows. While the engine's movement AI moves the
-//! fighters, a phone's block, duck, and lean back are left out, as its page
-//! leaves out their buttons (`Pads::phone_holds_left_out`).
+//! buttons the screen shows.
 
-use crate::controls::{Act, Hold};
+use crate::controls::Act;
 use crate::game::{Feel, LEFT, RIGHT};
 
 /// How a controller rumbles for what its player feels: its heavy motor's
@@ -117,16 +113,6 @@ impl PadKind {
             PadKind::Phone => "CROSS",
         }
     }
-
-    /// The name printed on its right shoulder button, which blocks (as the
-    /// left one does).
-    pub fn block_name(self) -> &'static str {
-        match self {
-            PadKind::Xbox => "RB",
-            PadKind::PlayStation | PadKind::Other => "R1",
-            PadKind::Phone => "BLOCK",
-        }
-    }
 }
 
 /// The buttons as the browser's standard layout numbers them (the W3C
@@ -138,17 +124,13 @@ pub mod standard {
     pub const RIGHT: u32 = 1;
     pub const LEFT: u32 = 2;
     pub const TOP: u32 = 3;
-    /// The shoulder buttons and the triggers.
-    pub const L1: u32 = 4;
-    pub const R1: u32 = 5;
+    /// The triggers.
     pub const L2: u32 = 6;
     pub const R2: u32 = 7;
     /// The two small buttons in the middle: CREATE or VIEW, OPTIONS or MENU.
     pub const SELECT: u32 = 8;
     pub const START: u32 = 9;
-    /// The D-pad.
-    pub const UP: u32 = 12;
-    pub const DOWN: u32 = 13;
+    /// The D-pad, across.
     pub const PAD_LEFT: u32 = 14;
     pub const PAD_RIGHT: u32 = 15;
 }
@@ -246,13 +228,11 @@ const LET_GO: f32 = 0.35;
 const PULLED: f32 = 0.5;
 const RELEASED: f32 = 0.3;
 
-/// The four ways a stick or the D-pad points, in this order.
+/// The ways a stick or the D-pad points across.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Ways {
     left: bool,
     right: bool,
-    up: bool,
-    down: bool,
 }
 
 impl Ways {
@@ -260,13 +240,11 @@ impl Ways {
     /// last frame (`was`).
     fn of(pad: &Pad, buttons: u32, was: Ways) -> Ways {
         let stick = |was: bool, along: f32| along > if was { LET_GO } else { PUSHED };
-        let [across, down, ..] = pad.axes;
+        let across = pad.axes[0];
         let held = |button: u32| pad.standard && buttons & (1 << button) != 0;
         Ways {
             left: stick(was.left, -across) || held(standard::PAD_LEFT),
             right: stick(was.right, across) || held(standard::PAD_RIGHT),
-            up: stick(was.up, -down) || held(standard::UP),
-            down: stick(was.down, down) || held(standard::DOWN),
         }
     }
 }
@@ -290,8 +268,6 @@ pub struct PadIntents {
     /// The punches pressed for, by fighter, in [`Act::ALL`]'s order; a step
     /// is asked for by `walks`.
     pub acts: [[bool; 4]; 2],
-    /// The moves held, by fighter, in [`Hold::ALL`]'s order.
-    pub holds: [[bool; 3]; 2],
     /// A step held toward the other fighter, and one away from it, by
     /// fighter: the fighter keeps stepping while it is held.
     pub walks: [[bool; 2]; 2],
@@ -309,16 +285,6 @@ pub struct PadIntents {
 #[derive(Debug, Default)]
 pub struct Pads {
     seen: Vec<Seen>,
-    /// Whether a phone's held moves, a block, a duck, and a lean back, are
-    /// left out: set while the engine's movement AI moves the fighters
-    /// (`Game::ai_moves`), which have none of them yet. The phone's page
-    /// then shows only IN, BACK, JAB, and CROSS (`web/pad.html`), as the
-    /// screen leaves out its own buttons for them (`Layout::without_holds`),
-    /// and a page that has not heard of the mode yet holds nothing either.
-    /// The engine takes no notice of them anyway (measured on 2026-12-18: a
-    /// fight with them held came out the same to the last bit); let in,
-    /// they told the site's visit counts of a block that never happened.
-    pub phone_holds_left_out: bool,
 }
 
 impl Pads {
@@ -354,7 +320,6 @@ impl Pads {
             });
         }
         let mut intents = PadIntents::default();
-        let phone_holds_left_out = self.phone_holds_left_out;
         for seen in &mut self.seen {
             let Some(pad) = pads.iter().find(|pad| pad.slot == seen.slot) else {
                 continue;
@@ -380,12 +345,6 @@ impl Pads {
             let acts = &mut intents.acts[fighter];
             acts[Act::Jab.index()] |= pressed(standard::L2) || pressed(standard::LEFT);
             acts[Act::Cross.index()] |= pressed(standard::R2) || pressed(standard::TOP);
-            if !(phone_holds_left_out && seen.kind == PadKind::Phone) {
-                let holds = &mut intents.holds[fighter];
-                holds[Hold::Block.index()] |= down(standard::R1) || down(standard::L1);
-                holds[Hold::Duck.index()] |= ways.down;
-                holds[Hold::Lean.index()] |= ways.up;
-            }
             intents.walks[fighter][0] |= toward;
             intents.walks[fighter][1] |= away;
             intents.pause |= pressed(standard::START);
@@ -393,9 +352,7 @@ impl Pads {
             intents.keep |= pressed(standard::RIGHT);
             let newly = buttons & !seen.buttons != 0
                 || (ways.left && !seen.ways.left)
-                || (ways.right && !seen.ways.right)
-                || (ways.up && !seen.ways.up)
-                || (ways.down && !seen.ways.down);
+                || (ways.right && !seen.ways.right);
             // A phone's press is not a controller's: the screen keeps showing
             // the keys' or a controller's buttons, which a phone has none of.
             if newly && seen.kind != PadKind::Phone {
@@ -616,13 +573,12 @@ pub mod tests {
     #[test]
     fn the_stick_pushes_past_half_and_lets_go_near_the_middle() {
         let mut pads = Pads::default();
-        let at = |down: f32| pad(0, PadKind::Xbox, &[], [0.0, down, 0.0, 0.0]);
-        let ducking =
-            |pads: &mut Pads, down: f32| pads.read(&[at(down)]).holds[LEFT][Hold::Duck.index()];
-        assert!(!ducking(&mut pads, 0.45));
-        assert!(ducking(&mut pads, 0.6));
-        assert!(ducking(&mut pads, 0.4), "let go at 0.4");
-        assert!(!ducking(&mut pads, 0.3));
-        assert!(!ducking(&mut pads, 0.45), "pushed again at 0.45");
+        let at = |across: f32| pad(0, PadKind::Xbox, &[], [across, 0.0, 0.0, 0.0]);
+        let steps_in = |pads: &mut Pads, across: f32| pads.read(&[at(across)]).walks[LEFT][0];
+        assert!(!steps_in(&mut pads, 0.45));
+        assert!(steps_in(&mut pads, 0.6));
+        assert!(steps_in(&mut pads, 0.4), "let go at 0.4");
+        assert!(!steps_in(&mut pads, 0.3));
+        assert!(!steps_in(&mut pads, 0.45), "pushed again at 0.45");
     }
 }

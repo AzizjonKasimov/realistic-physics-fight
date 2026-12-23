@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Realistic Physics: Fight</title>
-<meta name="description" content="Two boxers on a realistic injury simulation: step in, jab, cross, punch to the body, block, duck, and lean back against a computer opponent over three rounds, or a friend, and watch skin, muscle and bone respond through real physics. Runs in your browser, with a keyboard, a touch screen, or a game controller.">
+<meta name="description" content="Two boxers on a realistic injury simulation: step in, jab and cross against a computer opponent over three rounds, or a friend, and watch skin, muscle and bone respond through real physics. Runs in your browser, with a keyboard, a touch screen, or a game controller.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Realistic Physics: Fight">
 <meta property="og:description" content="Box a computer opponent over three rounds and watch skin, muscle and bone respond through real physics. Runs in your browser.">
@@ -304,14 +304,6 @@
       </div>
       <p class="choice-note" id="level-note" hidden>It only stands there and never fights back. No rounds, and your arms never tire.</p>
     </fieldset>
-    <fieldset class="level">
-      <legend>Moves</legend>
-      <div class="choices">
-        <label><input type="radio" name="moves" value="0" checked><span>Classic</span></label>
-        <label><input type="radio" name="moves" value="1"><span>AI (new)</span></label>
-      </div>
-      <p class="choice-note" id="moves-note" hidden>An AI works the fighters' muscles: it keeps their balance, punches, and gets up by itself. For now it only steps, jabs and crosses.</p>
-    </fieldset>
     <button id="start" type="button">Start the fight</button>
     <!-- Filled in once a game controller is connected: which fighter each
          plays, and the button that starts the fight. -->
@@ -339,16 +331,14 @@
          kind; .with-pad text shows only then. -->
     <dl class="controls">
       <dt>D / A</dt><dt class="pad" data-pad="steps"></dt><dd>Step in toward the other fighter / step back; hold to keep stepping</dd>
-      <dt>W / S</dt><dt class="pad" data-pad="lean-duck"></dt><dd>Hold to lean back, so a punch falls short / hold to duck under it; a punch thrown while ducking goes to the body</dd>
       <dt>J / K</dt><dt class="pad" data-pad="punches"></dt><dd>Jab with your front hand / cross with your back hand<span class="with-pad">; <span data-pad-name="faces">square and triangle</span> punch too</span></dd>
-      <dt>L</dt><dt class="pad" data-pad="block"></dt><dd>Hold to block: your forearms stop punches at your head, which otherwise go between your open hands. Held while ducking, they cover your body and leave your head open</dd>
-      <dt>Arrows , . /</dt><dt class="pad" data-pad="switch"></dt><dd>A friend plays the right fighter: the arrows step, lean back, and duck; comma, full stop, and slash jab, cross, and block. <span class="with-pad">A second controller plays it too, and <b data-pad-name="select">CREATE</b> moves a controller to the other fighter. </span>Left alone, the computer opponent fights it</dd>
+      <dt>← → , .</dt><dt class="pad" data-pad="switch"></dt><dd>A friend plays the right fighter: the arrows step; comma and full stop jab and cross. <span class="with-pad">A second controller plays it too, and <b data-pad-name="select">CREATE</b> moves a controller to the other fighter. </span>Left alone, the computer opponent fights it</dd>
       <dt>Space</dt><dt class="pad" data-pad="pause"></dt><dd>Pause</dd>
       <dt>R</dt><dt class="pad" data-pad="again"></dt><dd>Start afresh<span class="with-pad">; on a controller, the next fight once one is over</span></dd>
       <dt>F</dt><dt class="pad" data-pad="keep"></dt><dd>Keep fighting, once the fight is over</dd>
       <dt>M</dt><dt class="pad"></dt><dd>Sound on or off</dd>
       <dt>Level</dt><dt class="pad"></dt><dd>The button at the top starts a new fight against the next level of opponent</dd>
-      <dt>Touch</dt><dt class="pad"></dt><dd>Your moves are buttons: steps, lean back, and duck at the bottom left, jab, cross, and block at the bottom right</dd>
+      <dt>Touch</dt><dt class="pad"></dt><dd>Your moves are buttons: steps at the bottom left, jab and cross at the bottom right</dd>
       <dt>Phones</dt><dt class="pad"></dt><dd>Two phones can be the controllers: press Show the QR code above, and each player scans it. The first plays the left fighter, the second the right</dd>
     </dl>
     </div>
@@ -359,10 +349,9 @@
         <ul class="rules">
           <li>Three rounds of one minute.</li>
           <li>A fighter knocked down gets up on its own while the referee counts: up by ten, the fight goes on after the count of eight; still down at ten is a knockout, and three knockdowns end the fight.</li>
-          <li>Otherwise the fighter who landed more clean punches wins: on the head or the body rather than the arms, and landing hard.</li>
-          <li>Punching tires your arms: the bar under your name shows what they have left, tired arms punch too slow to count, and resting brings the strength back.</li>
+          <li>Otherwise the fighter who landed more clean punches wins: on the head or the body, and landing hard.</li>
+          <li>Punching tires your arms: the bar under your name shows what they have left, tired arms punch softer, and resting brings the strength back.</li>
           <li>Once the fight is over you can keep fighting: no clock, no count, and arms that never tire. A fight against the dummy is like that from the start.</li>
-          <li>Punching opens your guard until the punch is back.</li>
           <li>The opponent sees what you do a moment late, as a person would, and makes mistakes.</li>
         </ul>
       </div>
@@ -370,6 +359,7 @@
     <details class="fold">
       <summary><span>About</span></summary>
       <div class="fold-body">
+        <p>An AI works the fighters' muscles: it keeps their balance, punches, and gets up by itself.</p>
         <ul class="links">
           <li><a href="../">Back to the sandbox</a></li>
           <li><a href="https://github.com/AzizjonKasimov/realistic-physics-fight" target="_blank" rel="noopener">Game source</a></li>
@@ -488,40 +478,6 @@
       });
     });
 
-    // Who moves the fighters, chosen on this card and remembered on this
-    // device: 0 the classic moves, 1 the movement AI.
-    const movesInputs = Array.from(document.querySelectorAll('input[name="moves"]'));
-    const movesNote = document.getElementById("moves-note");
-    let moves = 0;
-    try {
-      if (localStorage.getItem("fight-moves") === "1") {
-        moves = 1;
-      }
-    } catch (error) {
-      // Storage can be blocked; the card then starts at classic.
-    }
-    // The note under the choice, and the phones' buttons: the AI's fighters
-    // have no block, duck, or lean back, so the phones show none (phones.js).
-    function movesChosen() {
-      movesNote.hidden = moves !== 1;
-      if (window.fightPhones) {
-        window.fightPhones.setMoves(moves === 1 ? "ai" : "classic");
-      }
-    }
-    movesInputs.forEach(function (input) {
-      input.checked = Number(input.value) === moves;
-      input.addEventListener("change", function () {
-        moves = Number(input.value);
-        movesChosen();
-        try {
-          localStorage.setItem("fight-moves", String(moves));
-        } catch (error) {
-          // Not remembered; the choice still holds for this fight.
-        }
-      });
-    });
-    movesChosen();
-
     // Game controllers, through the browser's Gamepad API. A browser shows a
     // controller only after one of its buttons is pressed, and only on a
     // secure page (HTTPS, or this computer).
@@ -571,7 +527,7 @@
 
     miniquad_add_plugin({
       name: "fight",
-      version: 7,
+      version: 8,
       register_plugin: function (importObject) {
         // The game tells the page what players do, each once, for the
         // site's visit counts. Defined here rather than in analytics.js, so
@@ -592,10 +548,6 @@
         // The opponent's level chosen on the start card.
         importObject.env.fight_level = function () {
           return level;
-        };
-        // Who moves the fighters, chosen on the start card.
-        importObject.env.fight_moves = function () {
-          return moves;
         };
         // Each frame the game reads every controller connected: it writes
         // up to `most` records of 32 bytes at `at` (src/pads.rs, RECORD)
@@ -798,9 +750,9 @@
       // The names printed on each kind's buttons, and its two face buttons
       // that punch too.
       const NAMES = {
-        1: { start: "OPTIONS", select: "CREATE", jab: "L2", cross: "R2", block: ["R1", "L1"], faces: "square and triangle" },
-        2: { start: "MENU", select: "VIEW", jab: "LT", cross: "RT", block: ["RB", "LB"], faces: "X and Y" },
-        3: { start: "START", select: "SELECT", jab: "L2", cross: "R2", block: ["R1", "L1"], faces: "the left and top face buttons" }
+        1: { start: "OPTIONS", select: "CREATE", jab: "L2", cross: "R2", faces: "square and triangle" },
+        2: { start: "MENU", select: "VIEW", jab: "LT", cross: "RT", faces: "X and Y" },
+        3: { start: "START", select: "SELECT", jab: "L2", cross: "R2", faces: "the left and top face buttons" }
       };
 
       // The DualSenses the page drives itself for their rumble
@@ -1083,9 +1035,7 @@
         const names = NAMES[first.kind];
         const cells = {
           steps: dpad(["left", "right"]),
-          "lean-duck": dpad(["up", "down"]),
           punches: pill(names.jab) + pill(names.cross),
-          block: pill(names.block[0]) + pill(names.block[1]),
           switch: pill(names.select),
           pause: pill(names.start),
           again: face(first.kind, "bottom"),
