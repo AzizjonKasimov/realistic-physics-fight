@@ -812,6 +812,63 @@ mod tests {
         }
     }
 
+    #[test]
+    fn measure_knockdowns() {
+        let waits: Vec<usize> = (0..48).collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let lines = std::sync::Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| loop {
+                    let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(&wait) = waits.get(at) else {
+                        break;
+                    };
+                    let mut game = between_two(Rules::default(), easy_knockouts());
+                    walk_in(&mut game);
+                    steps(&mut game, wait * 2);
+                    game.press(LEFT, Act::Cross);
+                    let mut counted = false;
+                    for _ in 0..60 {
+                        game.step();
+                        counted |= game.bout.count().is_some_and(|count| count.down == RIGHT);
+                    }
+                    let mut resumed = None;
+                    if counted {
+                        for step in 0..12 * 60 {
+                            game.step();
+                            if game.bout.count().is_none() {
+                                resumed = Some(step);
+                                break;
+                            }
+                        }
+                    }
+                    lines.lock().unwrap().push((
+                        wait,
+                        counted,
+                        resumed,
+                        game.world.fighter_fallen(RIGHT),
+                        game.outcome().is_some(),
+                    ));
+                });
+            }
+        });
+        let mut lines = lines.into_inner().unwrap();
+        lines.sort();
+        let downs = lines.iter().filter(|line| line.1).count();
+        let up = lines
+            .iter()
+            .filter(|line| line.1 && !line.3 && !line.4)
+            .count();
+        println!(
+            "KNOCKDOWNS {} of {} crosses; up in time {up}",
+            downs,
+            lines.len()
+        );
+        println!("KNOCKDOWNS {lines:?}");
+        panic!("only to print");
+    }
+
     /// The player's cross knocks the other fighter down, knocked out: the
     /// referee counts over it while the player goes back to its corner,
     /// moving on its own, whatever its keys say, and throws nothing at it.
