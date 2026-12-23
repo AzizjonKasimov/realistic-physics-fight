@@ -7,6 +7,7 @@ entry's lines as written.
 
 - The AI now always moves both fighters, so the start card's Moves choice is gone. They fight as they did in Moves: AI.
 - Gone with the Classic moves: the block, the duck, the lean back and punches to the body, which the AI never learned. Your moves are step in, step back, jab and cross.
+- You can still play with a friend: on the same keyboard, with game controllers, or with two phones. Each player has these four moves.
 - Your buttons on the screen stand side by side, with no empty places between them.
 
 ## v0.15.1 (2026-12-22)
