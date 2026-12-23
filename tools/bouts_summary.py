@@ -12,7 +12,7 @@ Save the trial's table and give it here, one file for each build to compare:
 For each scripted player in a file it prints what each level's opponent and
 the player land a bout, how many more the hard opponent lands than the easy
 one on the same seed (with its standard error), what each block of `--bouts`
-seeds adds up to (12, as the test `a_careful_player_beats_easy_and_hard_hits_it_harder`
+seeds adds up to (12, as the test `a_careful_player_beats_easy_and_hard_hits_harder`
 plays), and how often that many bouts would fall short of a lead of 0, half a
 punch a bout, and a punch a bout. `--counted` compares the punches that
 counted for the score instead of the clean ones. It only reads the files.

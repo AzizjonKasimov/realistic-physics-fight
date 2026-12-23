@@ -1184,43 +1184,50 @@ mod tests {
     }
 
     /// A careful player, who punches about once a second and makes room when
-    /// crowded, beats the easy opponent, and the hard opponent lands more on
-    /// it: over twelve bouts of fifteen seconds against each, the player
-    /// lands more clean punches than the easy opponent, and the hard
-    /// opponent lands at least one more a bout than the easy one. Twelve
-    /// bouts (the user's word, 2026-12-01): one bout says little of a level.
-    /// Over 48 such bouts the easy opponent lands 5.0 clean punches a bout
-    /// and the hard one 6.8, and a fighter goes down in four in ten
-    /// (`print_bouts` with `RP_BOUTS=48 RP_ROUND=15 RP_PLAYER=boxer`, summed
-    /// by `tools/bouts_summary.py`); in these twelve the player lands 114
-    /// against the easy opponent's 51, and the hard opponent 70.
+    /// crowded, beats the easy opponent: over twelve bouts of fifteen seconds
+    /// it lands more clean punches (one bout says little of a level: the user's
+    /// word, 2026-12-01). And the hard opponent hits harder than the easy one:
+    /// over six bouts against each, three with a player who does nothing and
+    /// three with one who only jabs, it lands at least one more clean punch a
+    /// bout. Those two show it best, about 7 and 6 more a bout, never under 28
+    /// more over any such six; on the careful player it lands one more a bout
+    /// on average over 48, and over twelve, as this judged before, chance alone
+    /// hid that half of the time (`tools/bouts_summary.py`).
     #[test]
-    fn a_careful_player_beats_easy_and_hard_hits_it_harder() {
-        const BOUTS: u32 = 12;
-        let against =
-            |level: Level| (1..=BOUTS).map(move |seed| (level, Player::Boxer, seed.into()));
-        let bouts: Vec<(Level, Player, u64)> =
-            against(Level::Easy).chain(against(Level::Hard)).collect();
+    fn a_careful_player_beats_easy_and_hard_hits_harder() {
+        const CAREFUL: u32 = 12;
+        const EACH: u32 = 3;
+        let against = |level: Level, player: Player, bouts: u32| {
+            (1..=bouts).map(move |seed| (level, player, u64::from(seed)))
+        };
+        let both = |level: Level| {
+            against(level, Player::Idle, EACH).chain(against(level, Player::Jabber, EACH))
+        };
+        let bouts: Vec<(Level, Player, u64)> = against(Level::Easy, Player::Boxer, CAREFUL)
+            .chain(both(Level::Easy))
+            .chain(both(Level::Hard))
+            .collect();
         let played = play_all(&bouts, 15.0);
-        let (easy, hard) = played.split_at(BOUTS as usize);
+        let (careful, rest) = played.split_at(CAREFUL as usize);
+        let (easy, hard) = rest.split_at(2 * EACH as usize);
         let each = |bouts: &[Tally], side: usize| -> Vec<u32> {
             bouts.iter().map(|bout| bout.clean[side]).collect()
         };
         let clean = |bouts: &[Tally], side: usize| -> u32 { each(bouts, side).iter().sum() };
-        let (player, easy_lands, hard_lands) =
-            (clean(easy, LEFT), clean(easy, RIGHT), clean(hard, RIGHT));
+        let (player, lands_on_it) = (clean(careful, LEFT), clean(careful, RIGHT));
+        assert!(
+            player > lands_on_it,
+            "the careful player lands {player} clean punches on the easy opponent, which lands {lands_on_it}"
+        );
+        let (easy_lands, hard_lands) = (clean(easy, RIGHT), clean(hard, RIGHT));
         println!(
-            "over {BOUTS} bouts the careful player lands {player} clean punches on the easy opponent, which lands {easy_lands} (bout by bout {:?}); the hard opponent lands {hard_lands} ({:?})",
+            "over {CAREFUL} bouts the careful player lands {player} clean punches on the easy opponent, which lands {lands_on_it}; on a player who stands and one who jabs the easy opponent lands {easy_lands} ({:?}) and the hard one {hard_lands} ({:?})",
             each(easy, RIGHT),
             each(hard, RIGHT),
         );
         assert!(
-            player > easy_lands,
-            "the careful player lands {player} clean punches on the easy opponent, which lands {easy_lands}"
-        );
-        assert!(
-            hard_lands >= easy_lands + BOUTS,
-            "the hard opponent lands {hard_lands} clean punches on the careful player ({:?}), the easy one {easy_lands} ({:?})",
+            hard_lands >= easy_lands + 2 * EACH,
+            "the hard opponent lands {hard_lands} clean punches ({:?}), the easy one {easy_lands} ({:?})",
             each(hard, RIGHT),
             each(easy, RIGHT),
         );
