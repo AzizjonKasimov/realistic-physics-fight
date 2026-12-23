@@ -1159,25 +1159,28 @@ mod tests {
     }
 
     /// Against a player who jabs about once a second, the opponent punches
-    /// back as each jab comes home: over four bouts of fifteen seconds it
-    /// counters 22 times, more than half of what it throws, and lands 25
-    /// clean punches to the player's 39.
+    /// back as each jab comes home: over twelve bouts of fifteen seconds it
+    /// counters at least four times a bout, more than half of what it throws,
+    /// and lands as many clean punches. Over 48 such bouts it counters 5.7
+    /// times a bout, seven in ten of its punches, and lands 5.9; in four bouts,
+    /// as few as this judged before, it counters from 12 to 31 times.
     #[test]
     fn the_opponent_counters() {
-        let tallies = play_all(
-            &[1, 2, 3, 4].map(|seed| (Level::Normal, Player::Jabber, seed)),
-            15.0,
-        );
+        const BOUTS: u32 = 12;
+        let bouts: Vec<(Level, Player, u64)> = (1..=BOUTS)
+            .map(|seed| (Level::Normal, Player::Jabber, seed.into()))
+            .collect();
+        let tallies = play_all(&bouts, 15.0);
         let sum = |of: fn(&Tally) -> u32| -> u32 { tallies.iter().map(of).sum() };
         let (counters, thrown) = (
             sum(|tally| tally.counters),
             sum(|tally| tally.thrown[RIGHT]),
         );
         assert!(
-            counters >= 16 && 2 * counters > thrown,
+            counters >= 4 * BOUTS && 2 * counters > thrown,
             "{counters} counters of {thrown} punches: {tallies:?}"
         );
-        assert!(sum(|tally| tally.clean[RIGHT]) >= 16, "{tallies:?}");
+        assert!(sum(|tally| tally.clean[RIGHT]) >= 4 * BOUTS, "{tallies:?}");
     }
 
     /// A careful player, who punches about once a second and makes room when
@@ -1224,27 +1227,36 @@ mod tests {
     }
 
     /// A player who stands and hammers the punch buttons tires within the
-    /// round and wastes many of its punches: in 45 s against the hard
-    /// opponent it lands 32 of 59 clean, where a careful player lands 26 of
-    /// 30 and stays fresher; the opponent, who picks its moments, stays
-    /// fresher than either.
+    /// round and wastes many of its punches: over eight bouts of 45 s against
+    /// the hard opponent it lands 57 of 100 clean, where a careful player lands
+    /// 86 and stays fresher; the opponent, who picks its moments, stays fresher
+    /// than either. Judged over four bouts each: one alone may end early, the
+    /// opponent knocked down three times, before anyone tires, and four of
+    /// those eight would have failed this by themselves.
     #[test]
     fn a_masher_tires_and_wastes_its_punches() {
-        let played = play_all(
-            &[Player::Spammer, Player::Boxer].map(|player| (Level::Hard, player, 1)),
-            45.0,
-        );
-        let (masher, careful) = (&played[0], &played[1]);
-        assert!(masher.tiredness[LEFT] > 0.18, "{masher:?}");
-        for tally in &played {
-            assert!(tally.tiredness[RIGHT] < tally.tiredness[LEFT], "{tally:?}");
+        const BOUTS: usize = 4;
+        let bouts: Vec<(Level, Player, u64)> = [Player::Spammer, Player::Boxer]
+            .into_iter()
+            .flat_map(|player| (1..=BOUTS as u64).map(move |seed| (Level::Hard, player, seed)))
+            .collect();
+        let played = play_all(&bouts, 45.0);
+        let (masher, careful) = played.split_at(BOUTS);
+        let tired = |bouts: &[Tally], side: usize| -> f64 {
+            bouts.iter().map(|bout| bout.tiredness[side]).sum::<f64>() / bouts.len() as f64
+        };
+        assert!(tired(masher, LEFT) > 0.18, "{masher:?}");
+        for bouts in [masher, careful] {
+            assert!(tired(bouts, RIGHT) < tired(bouts, LEFT), "{bouts:?}");
         }
         assert!(
-            careful.tiredness[LEFT] < masher.tiredness[LEFT],
+            tired(careful, LEFT) < tired(masher, LEFT),
             "careful: {careful:?}\nmasher: {masher:?}"
         );
-        let landed =
-            |tally: &Tally| f64::from(tally.clean[LEFT]) / f64::from(tally.thrown[LEFT].max(1));
+        let landed = |bouts: &[Tally]| {
+            let sum = |of: fn(&Tally) -> u32| -> f64 { bouts.iter().map(of).sum::<u32>().into() };
+            sum(|bout| bout.clean[LEFT]) / sum(|bout| bout.thrown[LEFT]).max(1.0)
+        };
         assert!(
             landed(masher) < landed(careful) - 0.15,
             "the masher landed {:.2} of its punches, the careful player {:.2}",

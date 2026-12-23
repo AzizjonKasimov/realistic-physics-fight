@@ -645,8 +645,10 @@ mod tests {
     }
 
     /// The player walks in on a fighter standing still, stopping short of
-    /// it, and its cross lands, bruises it, and counts, hard enough
-    /// (`bout::COUNTING_SPEED`).
+    /// it, and its cross lands and counts, hard enough
+    /// (`bout::COUNTING_SPEED`), and it and the three after it bruise that
+    /// fighter: one cross alone leaves a bruise about half of the time (27 of
+    /// 48 so thrown), any four of them did in twelve tries of twelve.
     #[test]
     fn a_cross_lands_and_counts() {
         let mut game = in_reach();
@@ -663,9 +665,13 @@ mod tests {
             "the cross did not count: clean punches {:?}",
             game.bout.clean()
         );
+        for _ in 0..3 {
+            game.press(LEFT, Act::Cross);
+            steps(&mut game, 90);
+        }
         assert!(
             game.world.stats().contusion_events > bruises,
-            "the cross bruised nothing"
+            "four crosses bruised nothing"
         );
         assert!(!game.world.fighter_fallen(LEFT), "the player fell");
     }
