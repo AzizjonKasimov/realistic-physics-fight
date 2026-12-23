@@ -1192,7 +1192,8 @@ mod tests {
     /// bout. Those two show it best, about 7 and 6 more a bout, never under 28
     /// more over any such six; on the careful player it lands one more a bout
     /// on average over 48, and over twelve, as this judged before, chance alone
-    /// hid that half of the time (`tools/bouts_summary.py`).
+    /// hid that half of the time (`tools/bouts_summary.py`). Hard need not do
+    /// better than easy on that player for now (the user's word, 2026-12-23).
     #[test]
     fn a_careful_player_beats_easy_and_hard_hits_harder() {
         const CAREFUL: u32 = 12;

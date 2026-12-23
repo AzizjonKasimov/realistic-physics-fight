@@ -3,6 +3,11 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.17 (2026-12-23)
+
+- The fighters have a whole rib cage under the skin: twelve ribs and a breastbone, shaped like a real man's. Before, they had four loose ribs and no breastbone, and the muscle in their chest tore when they pulled their chin down.
+- Skin and muscle tear in about half as many fights as before. The fighters move and punch as they did.
+
 ## v0.16 (2026-12-23)
 
 - The AI now always moves both fighters, so the start card's Moves choice is gone. They fight as they did in Moves: AI.
