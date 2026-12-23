@@ -31,7 +31,10 @@
 //! a stop that cannot bear a fallen body's weight lets a joint fold so); the
 //! summary also counts the joints each bout left slipped out of place or
 //! torn, and how much of the time the two stood pressed together
-//! (`PRESSED`); and `RP_SET=name=value,...`
+//! (`PRESSED`), and a line of each bout says how far each fighter's living
+//! flesh strayed off its place on the bones and how far a piece of it was
+//! stretched (`rp::inspect::strays`), when: a flap or a scrap flung about is
+//! hundreds of pixels off; and `RP_SET=name=value,...`
 //! changes the engine's settings for every bout, as `--set` does
 //! (`muscle_fatigue=0` to leave the fighters untiring), from the start or,
 //! with `RP_SET_AT=S`, from S seconds into the bout, so a change and the way
@@ -245,6 +248,11 @@ pub struct Tally {
     pub bone_through_skin: [u32; 2],
     pub joints_folded: [u32; 2],
     pub joints_out: [u32; 2],
+    /// With `RP_BARE`, the farthest each fighter's living flesh strayed off
+    /// its place on the bones, and the most a side of a living triangle of it
+    /// was longer than built, in pixels, each with the second it did so
+    /// (`rp::inspect::strays`).
+    pub strayed: [[(f64, f64); 2]; 2],
     pub outcome: Option<Outcome>,
     /// A fighter went down, knocked down or slipping.
     pub fell: bool,
@@ -551,6 +559,16 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
             pressed_now = 0.0;
         }
         if watch_bones {
+            for (fighter, stray) in rp::inspect::strays(&game.world).iter().take(2).enumerate() {
+                for (most, now) in tally.strayed[fighter]
+                    .iter_mut()
+                    .zip([stray.off, stray.stretched])
+                {
+                    if now > most.0 {
+                        *most = (now, clock);
+                    }
+                }
+            }
             let bones = game.world.bones();
             wounded.resize(bones.len(), false);
             let mut showing = vec![false; bones.len()];
@@ -740,6 +758,22 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
         if body < 2 && !joint.fracture_link && (joint.broken || joint.subluxated) {
             tally.joints_out[body] += 1;
         }
+    }
+    if watch_bones {
+        let told = |fighter: usize| {
+            let [off, stretched] = tally.strayed[fighter];
+            format!(
+                "flesh {:.0} px off its place at {:.2} s, stretched {:.0} px at {:.2} s",
+                off.0, off.1, stretched.0, stretched.1
+            )
+        };
+        println!(
+            "strayed {} {} seed {seed}: P {}; O {}",
+            level.name(),
+            format!("{player:?}").to_lowercase(),
+            told(LEFT),
+            told(RIGHT),
+        );
     }
     if tell_keys {
         keys.push(format!("wait={unpressed}"));

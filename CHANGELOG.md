@@ -3,6 +3,10 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.17.1 (2026-12-23)
+
+- When a fighter's skin tears in one place, the skin of its neck and back is no longer pulled on. In 200 test fights less skin tore than before.
+
 ## v0.17 (2026-12-23)
 
 - The fighters have a whole rib cage under the skin: twelve ribs and a breastbone, shaped like a real man's. Before, they had four loose ribs and no breastbone, and the muscle in their chest tore when they pulled their chin down.

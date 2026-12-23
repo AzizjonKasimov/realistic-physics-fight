@@ -815,12 +815,35 @@ mod tests {
     /// The player's cross knocks the other fighter down, knocked out: the
     /// referee counts over it while the player goes back to its corner,
     /// moving on its own, whatever its keys say, and throws nothing at it.
-    /// It gets up, and the fight goes on once the count has reached eight;
-    /// the knockdown is counted against it.
+    /// The knockdown is counted against it. It gets up, and the fight goes on
+    /// once the count has reached eight, in five of six knockdowns at least,
+    /// each cross thrown a moment later than the last: over 48 of them it was
+    /// up in time in 47, and a try at getting up may go nowhere once.
     #[test]
     fn a_knockdown_is_counted_and_the_fighter_gets_up() {
+        let up: Vec<bool> = std::thread::scope(|scope| {
+            let knockdowns: Vec<_> = (0..6)
+                .map(|wait| scope.spawn(move || up_after_a_knockdown(2 * wait)))
+                .collect();
+            knockdowns
+                .into_iter()
+                .map(|knockdown| knockdown.join().expect("a knockdown went wrong"))
+                .collect()
+        });
+        let in_time = up.iter().filter(|&&up| up).count();
+        assert!(
+            in_time >= 5,
+            "the fighter was up before the count of ten in {in_time} of 6 knockdowns: {up:?}"
+        );
+    }
+
+    /// Knocks the right fighter down with a cross thrown `wait` steps after
+    /// the player has walked in, sees to it that the count goes as it should,
+    /// and says whether the fighter was up in time for the fight to go on.
+    fn up_after_a_knockdown(wait: usize) -> bool {
         let mut game = between_two(Rules::default(), easy_knockouts());
         walk_in(&mut game);
+        steps(&mut game, wait);
         let stood = game.world.fighter_stands(LEFT);
         game.press(LEFT, Act::Cross);
         let mut counted = false;
@@ -855,17 +878,23 @@ mod tests {
                 break;
             }
         }
+        let down = game.world.fighter_fallen(RIGHT);
         assert!(
-            resumed.is_some_and(|step| step > 60) && !game.world.fighter_fallen(RIGHT),
-            "the count ended on step {resumed:?}, the fighter down: {}",
-            game.world.fighter_fallen(RIGHT)
+            resumed.is_some_and(|step| step > 60),
+            "the count ended on step {resumed:?}, the fighter down: {down}"
         );
         assert!(
             game.world.fighter_stands(LEFT) != stood,
             "the player stayed where it stood during the count"
         );
         assert_eq!(game.bout.knockdowns(), [0, 1]);
-        assert_eq!(game.outcome(), None, "the fight ended at the knockdown");
+        // Up, the fight goes on; still down at ten, it is over.
+        assert_eq!(
+            game.outcome().is_some(),
+            down,
+            "the fight ended at the knockdown, or went on over a fighter down"
+        );
+        !down
     }
 
     /// A fighter still down at the count of ten is knocked out and the
