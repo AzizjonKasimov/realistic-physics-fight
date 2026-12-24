@@ -1269,15 +1269,24 @@ mod tests {
     }
 
     /// A player who stands and hammers the punch buttons tires within the
-    /// round and wastes many of its punches: over eight bouts of 45 s against
-    /// the hard opponent it lands 57 of 100 clean, where a careful player lands
-    /// 86 and stays fresher; the opponent, who picks its moments, stays fresher
-    /// than either. Judged over four bouts each: one alone may end early, the
-    /// opponent knocked down three times, before anyone tires, and four of
-    /// those eight would have failed this by themselves.
+    /// round and wastes more of its punches than a careful one, who stays
+    /// fresher; the opponent, who picks its moments, stays fresher than either,
+    /// though than the careful player only just (its arms lost 0.14 of their
+    /// strength over these eight bouts, the player's 0.16).
+    /// Over 36 bouts of a minute, twelve against each level, 53 of 100 of its
+    /// punches land hard enough to count and 71 of a careful player's; before
+    /// the fighters had faces, 53 and 72.
+    ///
+    /// Judged by the punches that count, as the bout is. Every touch was
+    /// counted here before, and the light ones, which score nothing, move with
+    /// the shape of the head: a face took the two from 24 in a hundred apart to
+    /// 15 without a change in what either scores. The limit lies about halfway
+    /// between the two as they are and hammering as good as careful play, over
+    /// eight bouts each: one alone may end early, the opponent knocked down
+    /// three times, before anyone tires.
     #[test]
     fn a_masher_tires_and_wastes_its_punches() {
-        const BOUTS: usize = 4;
+        const BOUTS: usize = 8;
         let bouts: Vec<(Level, Player, u64)> = [Player::Spammer, Player::Boxer]
             .into_iter()
             .flat_map(|player| (1..=BOUTS as u64).map(move |seed| (Level::Hard, player, seed)))
@@ -1295,15 +1304,15 @@ mod tests {
             tired(careful, LEFT) < tired(masher, LEFT),
             "careful: {careful:?}\nmasher: {masher:?}"
         );
-        let landed = |bouts: &[Tally]| {
+        let scored = |bouts: &[Tally]| {
             let sum = |of: fn(&Tally) -> u32| -> f64 { bouts.iter().map(of).sum::<u32>().into() };
-            sum(|bout| bout.clean[LEFT]) / sum(|bout| bout.thrown[LEFT]).max(1.0)
+            sum(|bout| bout.counted[LEFT]) / sum(|bout| bout.thrown[LEFT]).max(1.0)
         };
         assert!(
-            landed(masher) < landed(careful) - 0.15,
-            "the masher landed {:.2} of its punches, the careful player {:.2}",
-            landed(masher),
-            landed(careful)
+            scored(masher) < scored(careful) - 0.08,
+            "{:.2} of the masher's punches counted, {:.2} of the careful player's",
+            scored(masher),
+            scored(careful)
         );
     }
 

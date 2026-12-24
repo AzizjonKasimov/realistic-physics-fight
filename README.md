@@ -8,7 +8,7 @@ Play it in your browser: [azizjonkasimov.github.io/realistic-human-body-deformat
 
 ## How To Play
 
-You play the left fighter. The two fighters are seen from the side, facing each other, a step out of each other's reach: step in to land a punch. An AI works their muscles: it keeps their balance, throws their punches with a trained boxer's speed and power, and gets them up off the floor.
+You play the left fighter, the one with dark hair; the right one has a shaved head and a beard. The two are seen from the side, facing each other, a step out of each other's reach: step in to land a punch. An AI works their muscles: it keeps their balance, throws their punches with a trained boxer's speed and power, and gets them up off the floor.
 
 | Keys | Touch | Controller (PlayStation / Xbox) | What it does |
 | --- | --- | --- | --- |

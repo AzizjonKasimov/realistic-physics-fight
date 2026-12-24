@@ -3,6 +3,12 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.19 (2026-12-25)
+
+- The fighters have faces: a brow, a nose, lips and a chin, shaped as real men's are, with a skull to match under them. The left one has short dark hair, the right one a shaved head and a beard.
+- A punch lands on the nose or the chin itself. A fighter's eyes shut as it lands, stay shut while he is knocked out, and look heavy for a while after a hard one.
+- The skin of the throat is loose, as a real one is, so it tears less often when the head is thrown back.
+
 ## v0.18 (2026-12-24)
 
 - The fighters have real feet: a heel, an arch, a ball and toes. With the back heel up, they stand on the ball of the foot with their toes flat on the floor. Before, a foot was one stiff piece, and they stood on its tip like dancers.

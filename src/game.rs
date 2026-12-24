@@ -1125,8 +1125,10 @@ mod tests {
     }
 
     /// A step held, on its key, its button, or a controller, keeps stepping,
-    /// a step at a time: in toward the other fighter, then back to the ring's
-    /// edge; once let go, it takes no more.
+    /// a step at a time: in until it stands before the other fighter, two steps
+    /// from where a fight begins, then back to the ring's edge; once let go, it
+    /// takes no more. (What it does once it stands there is no step of its own
+    /// to count: it shuffles against the other, 0 to 2 times in four seconds.)
     #[test]
     fn a_held_step_keeps_stepping() {
         let mut game = between_two(Rules::default(), rp::Materials::default());
@@ -1150,9 +1152,10 @@ mod tests {
             taken
         };
         let toward = walk(&mut game, true, false, 240);
+        let apart = game.apart();
         assert!(
-            toward >= 3,
-            "held toward the other fighter for four seconds, it took {toward} steps"
+            toward >= 2 && apart < 0.5,
+            "held toward the other fighter for four seconds, it took {toward} steps and stands {apart:.2} body heights from it"
         );
         let back = walk(&mut game, false, true, 360);
         assert!(back >= 2, "held back for six seconds, it took {back} steps");
