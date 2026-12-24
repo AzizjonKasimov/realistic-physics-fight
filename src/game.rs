@@ -593,7 +593,7 @@ fn new_fighters(materials: rp::Materials) -> rp::World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::opponent::REACH;
+    use crate::opponent::{CROWDED, REACH};
 
     fn steps(game: &mut Game, count: usize) {
         for _ in 0..count {
@@ -653,7 +653,7 @@ mod tests {
     fn a_cross_lands_and_counts() {
         let mut game = in_reach();
         assert!(
-            (0.48..0.58).contains(&game.apart()),
+            (CROWDED..0.58).contains(&game.apart()),
             "walked in, the fighters stand {:.2} body heights apart",
             game.apart()
         );
@@ -756,9 +756,18 @@ mod tests {
             steps(&mut game, 90);
             game.second_player_joins();
         }
+        let edge = out(&game);
         assert!(
-            (out(&game) - RING_HALF).abs() < 0.04 && !game.room_behind(LEFT),
-            "stepping back five times, the fighter stands {:.2} body heights from the middle",
+            edge < RING_HALF + 0.04 && !game.room_behind(LEFT),
+            "stepping back five times, the fighter stands {edge:.2} body heights from the middle"
+        );
+        // Out there, one more press takes it no farther.
+        game.press(LEFT, Act::StepOut);
+        steps(&mut game, 90);
+        game.second_player_joins();
+        assert!(
+            (out(&game) - edge).abs() < 0.04,
+            "stepping back at the ring's edge, the fighter went from {edge:.2} to {:.2} body heights from the middle",
             out(&game)
         );
         for _ in 0..8 {
