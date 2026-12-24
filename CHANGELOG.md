@@ -3,6 +3,12 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.18 (2026-12-24)
+
+- The fighters have real feet: a heel, an arch, a ball and toes. With the back heel up, they stand on the ball of the foot with their toes flat on the floor. Before, a foot was one stiff piece, and they stood on its tip like dancers.
+- The AI moves the toes by itself.
+- The dummy stays where it stands when you go down. Before, it walked away to a corner.
+
 ## v0.17.1 (2026-12-23)
 
 - When a fighter's skin tears in one place, the skin of its neck and back is no longer pulled on. In 200 test fights less skin tore than before.
