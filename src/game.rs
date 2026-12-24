@@ -461,9 +461,10 @@ impl Game {
             self.walk_to_neutral_corner(1 - count.down);
         } else if !self.second_player_plays() && self.bout.outcome().is_none() {
             // Once the fight is over the opponent stops.
-            if self.bout.free() && self.world.fighter_fallen(LEFT) {
+            if self.bout.free() && self.world.fighter_fallen(LEFT) && self.level() != Level::Dummy {
                 // Nobody counts in a free fight, but the opponent gives the
-                // player the same room to get up, and starts afresh after.
+                // player the same room to get up, and starts afresh after. The
+                // dummy stays where it stands.
                 self.opponent.new_round();
                 self.walk_to_neutral_corner(RIGHT);
             } else {
@@ -621,7 +622,7 @@ mod tests {
                 .world
                 .fighter_doing(LEFT)
                 .is_some_and(|doing| doing.step.is_some());
-            if game.apart() < 0.56 {
+            if game.apart() < REACH - 0.04 {
                 if !stepping {
                     break;
                 }
@@ -653,7 +654,7 @@ mod tests {
     fn a_cross_lands_and_counts() {
         let mut game = in_reach();
         assert!(
-            (CROWDED..0.58).contains(&game.apart()),
+            (CROWDED..REACH - 0.02).contains(&game.apart()),
             "walked in, the fighters stand {:.2} body heights apart",
             game.apart()
         );
@@ -776,7 +777,7 @@ mod tests {
             game.second_player_joins();
         }
         assert!(
-            (0.42..0.58).contains(&game.apart()),
+            (CROWDED..REACH - 0.02).contains(&game.apart()),
             "stepping in eight times, the fighters stand {:.2} body heights apart",
             game.apart()
         );
@@ -1054,7 +1055,7 @@ mod tests {
             if step % 40 == 0 {
                 game.press(
                     LEFT,
-                    if game.apart() > 0.56 {
+                    if game.apart() > REACH {
                         Act::StepIn
                     } else {
                         Act::Cross

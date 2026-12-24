@@ -169,16 +169,21 @@ struct Traits {
     press: f64,
 }
 
-/// Farther apart than this, in body heights between their hips, the fighters'
-/// punches fall short: from here on hardly one in five landed (2026-12-21).
-pub const REACH: f64 = 0.60;
+/// Farther apart than this, in body heights between where their feet stand,
+/// the fighters' punches fall short: from here on hardly one in five landed
+/// (2026-12-21). This and the distances below are 0.04 less than they were on
+/// stiff feet: on whole ones the fighters hold their hips and shoulders 7 cm
+/// further back over their feet between them, and their farthest jab and cross
+/// land from 0.59 and 0.56, not 0.63 and 0.62 (the engine's `print_reach`,
+/// 2026-12-24).
+pub const REACH: f64 = 0.56;
 /// Nearer than this it has little room, and makes room more often.
-pub const CLOSE: f64 = 0.48;
+pub const CLOSE: f64 = 0.44;
 /// Nearer than this the two stand chest to chest, and it backs out at once,
 /// within `CROWDED_SECONDS` on average: nothing else holds the fighters to
 /// any distance, and with the rule for `CLOSE` alone they stood pressed
 /// together 42% of the time (2026-12-21).
-pub const CROWDED: f64 = 0.42;
+pub const CROWDED: f64 = 0.38;
 const CROWDED_SECONDS: f64 = 0.25;
 /// How much of its arms' strength the other fighter has lost, as its bar
 /// shows, from which on the opponent goes after it.
@@ -196,7 +201,7 @@ const PRESSURE_SECONDS: f64 = 3.0;
 /// so many seconds, and from farther than `FEINT_REACH` it steps in first.
 const FEINT_SHARE: f64 = 0.25;
 const FEINT_SECONDS: f64 = 0.4;
-const FEINT_REACH: f64 = 0.58;
+const FEINT_REACH: f64 = 0.54;
 
 /// How long it keeps the other fighter's punches in mind to tell a flurry,
 /// in seconds, and how many set off in that long make one: two a second,
@@ -1004,12 +1009,12 @@ mod tests {
             }
             (shown, stepped_in, punches)
         };
-        let (shown, stepped_in, punches) = feints(0.50);
+        let (shown, stepped_in, punches) = feints(0.46);
         assert!(
             stepped_in == 0 && 8 * shown > punches && 2 * shown < punches,
             "in close: {shown} feints, {stepped_in} with a step in, {punches} punches"
         );
-        let (shown, stepped_in, _) = feints(0.59);
+        let (shown, stepped_in, _) = feints(0.55);
         assert!(
             shown > 0 && stepped_in == shown,
             "farther out: {shown} feints, {stepped_in} with a step in"
