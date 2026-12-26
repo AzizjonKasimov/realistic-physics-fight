@@ -3,6 +3,10 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.19.2 (2026-12-26)
+
+- The engine under the game has a new name: Human Physics. Nothing in the fights changed.
+
 ## v0.19.1 (2026-12-26)
 
 - The game has a name now: Fist of Newton. Nothing in the fights changed.

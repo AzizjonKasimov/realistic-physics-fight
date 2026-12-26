@@ -439,7 +439,7 @@ dependencies = [
 
 [[package]]
 name = "realistic_physics_fight"
-version = "0.19.1"
+version = "0.19.2"
 dependencies = [
  "macroquad",
  "realistic_physics",
