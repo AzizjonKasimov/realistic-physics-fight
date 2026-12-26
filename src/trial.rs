@@ -256,7 +256,19 @@ pub struct Tally {
     pub outcome: Option<Outcome>,
     /// A fighter went down, knocked down or slipping.
     pub fell: bool,
+    /// How many blows to its head dazed each fighter (`rp::World::rocked`),
+    /// and after how many of them it was down within `DAZED_FALL_SECONDS`.
+    /// Real fighters go down with about 4 in 10: doctors who watched 60
+    /// professional fights saw 120 concussions, 46 of them by a knockdown
+    /// among other signs (Bernick et al. 2020, doi:10.1101/
+    /// 2020.04.28.20073221, read off their Figures 1 and 3).
+    pub dazed: [u32; 2],
+    pub dazed_down: [u32; 2],
 }
+
+/// How soon after a blow dazed it a fighter's fall counts as that blow's, in
+/// seconds: the daze is deepest for the first and gone after some eight.
+const DAZED_FALL_SECONDS: f64 = 3.0;
 
 /// How far apart, in body heights between where they stand, two fighters are
 /// pressed together: their chests all but touch (about 53 cm, where a punch has
@@ -360,6 +372,8 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
     // and how it stood every two seconds of a long one.
     let falls = std::env::var("RP_FALLS").is_ok();
     let mut down_since: [Option<f64>; 2] = [None; 2];
+    // When each fighter was dazed, for the dazes it has not gone down after.
+    let mut dazes: [Vec<f64>; 2] = Default::default();
     let mut how: [Vec<String>; 2] = Default::default();
     // `RP_BARE_BONE=N` with `RP_BARE_TRACE=FROM-TO` (seconds on the bout's
     // clock) follows bone N and the flesh tied to it through each phase of
@@ -686,6 +700,17 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
                 );
             }
             measured[fighter] = count;
+            let times = game.world.rocked(fighter).0;
+            if times > tally.dazed[fighter] {
+                dazes[fighter].push(clock);
+                tally.dazed[fighter] = times;
+            }
+            if game.world.fighter_fallen(fighter) {
+                tally.dazed_down[fighter] += dazes[fighter]
+                    .drain(..)
+                    .filter(|at| clock - at <= DAZED_FALL_SECONDS)
+                    .count() as u32;
+            }
         }
         for punch in game.world.landed_punches() {
             // Each landing's speed beside what may have slowed it: how long
@@ -1550,7 +1575,7 @@ mod tests {
                 tally.clean_speed[fighter] / f64::from(tally.clean[fighter].max(1))
             };
             println!(
-                "{:<7} {:<8} {:>4}  {:>6}/{:<6} {:>6}/{:<6} {:>6}/{:<6} {:>6.1}/{:<6.1} {:>17} {:>17} {:>6} {:>8} {:>5.0}s {:>4}/{:<4}  {:?}{}  tired P {:.2} (most {:.2}) O {:.2} (most {:.2}), pressed together {:.0} s ({:.0} on end)",
+                "{:<7} {:<8} {:>4}  {:>6}/{:<6} {:>6}/{:<6} {:>6}/{:<6} {:>6.1}/{:<6.1} {:>17} {:>17} {:>6} {:>8} {:>5.0}s {:>4}/{:<4}  {:?}{}  tired P {:.2} (most {:.2}) O {:.2} (most {:.2}), pressed together {:.0} s ({:.0} on end), dazed {}/{} times, down after {}/{}",
                 level.name(),
                 format!("{player:?}").to_lowercase(),
                 seed,
@@ -1577,6 +1602,10 @@ mod tests {
                 tally.most_tired[1],
                 tally.pressed,
                 tally.pressed_longest,
+                tally.dazed[0],
+                tally.dazed[1],
+                tally.dazed_down[0],
+                tally.dazed_down[1],
             );
         }
         println!();
