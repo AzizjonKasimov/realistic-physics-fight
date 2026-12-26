@@ -3,6 +3,12 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.24 (2026-12-26)
+
+- The muscles of the fighters get hard when they work, as real ones do: the harder a muscle pulls, the less its flesh gives and swings. A tensed belly pushes back about 3 times as hard as a relaxed one. Before, both were equally soft.
+- Their flesh swings a little on the bones after a jolt: 2 to 8 mm on the arms and legs while they box, and 1 to 2 cm on the legs and the belly of a fighter who falls knocked out, since all his muscles let go. Before, most of it moved less than 1 mm.
+- Punches land as often and as hard as before.
+
 ## v0.23 (2026-12-26)
 
 - Six opponents. Each fight brings another one, with his own look and his own way to fight: GRAVITY always comes closer, ORBIT hits you and moves away, REACTION punches back, FORCE throws only his hardest punch, INERTIA is slow to start and hard to stop, and nobody knows what CHAOS does next.
