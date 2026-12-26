@@ -18,7 +18,7 @@ export default {
   async fetch(request, env) {
     const origin = request.headers.get("Origin") || "";
     if (origin !== SITE && !LOCAL.test(origin)) {
-      return new Response("This relay serves only the Realistic Physics Fight page.\n", { status: 403 });
+      return new Response("This relay serves only Fist of Newton.\n", { status: 403 });
     }
     const headers = { "Access-Control-Allow-Origin": origin, Vary: "Origin", "Cache-Control": "no-store" };
     if (request.method === "OPTIONS") {

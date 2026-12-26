@@ -3,6 +3,10 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.19.1 (2026-12-26)
+
+- The game has a name now: Fist of Newton. Nothing in the fights changed.
+
 ## v0.19 (2026-12-25)
 
 - The fighters have faces: a brow, a nose, lips and a chin, shaped as real men's are, with a skull to match under them. The left one has short dark hair, the right one a shaved head and a beard.

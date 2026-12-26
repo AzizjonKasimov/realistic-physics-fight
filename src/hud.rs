@@ -701,26 +701,18 @@ fn cache_letters() {
     }
 }
 
-/// The game's name and version, and the engine's beside it where there is
-/// room before the buttons along the top.
+/// What stands at the top left, as `title_forms` has it: `fullest_title`
+/// picks how much of it.
 fn draw_title(layout: &Layout, palette: &Palette) {
-    let (title, engine) = title_texts();
-    let w = chip_width_at(&title, 17.0);
-    draw_chip(
-        MARGIN,
-        MARGIN,
-        w,
-        &title,
-        palette.tool_accent,
-        palette,
-        17.0,
-    );
-    if title_end(layout) > MARGIN + w {
+    let (title, engine) = &title_forms()[shown_title(layout)];
+    let w = chip_width_at(title, 17.0);
+    draw_chip(MARGIN, MARGIN, w, title, palette.tool_accent, palette, 17.0);
+    if let Some(engine) = engine {
         draw_chip(
             MARGIN + w + 6.0,
             MARGIN,
-            chip_width_at(&engine, 14.0),
-            &engine,
+            chip_width_at(engine, 14.0),
+            engine,
             with_alpha(palette.hud_border, 0.0),
             palette,
             14.0,
@@ -728,25 +720,49 @@ fn draw_title(layout: &Layout, palette: &Palette) {
     }
 }
 
-/// The game's title chip's text and the engine's.
-fn title_texts() -> (String, String) {
-    (
-        format!("FIGHT {}", version_label()),
-        format!("engine {}", rp::version_label()),
-    )
+/// The title's chips, the fullest first: the game's name and version with
+/// the engine's version beside them, without it, and the name alone.
+fn title_forms() -> [(String, Option<String>); 3] {
+    let name = "FIST OF NEWTON";
+    let versioned = format!("{name} {}", version_label());
+    let engine = format!("engine {}", rp::version_label());
+    [
+        (versioned.clone(), Some(engine)),
+        (versioned, None),
+        (name.to_owned(), None),
+    ]
 }
 
-/// Where the title chips end along the top: after the engine's where it
-/// fits before the buttons, else after the game's.
-fn title_end(layout: &Layout) -> f32 {
-    let (title, engine) = title_texts();
-    let after_title = MARGIN + chip_width_at(&title, 17.0);
-    let after_engine = after_title + 6.0 + chip_width_at(&engine, 14.0);
-    if after_engine + 6.0 <= top_buttons_start(layout) {
-        after_engine
-    } else {
-        after_title
+/// Which of `title_forms` this window has room for.
+fn shown_title(layout: &Layout) -> usize {
+    let ends = title_forms().map(|form| title_form_end(&form));
+    fullest_title(ends, round_width(), top_buttons_start(layout))
+}
+
+/// The fullest title, of forms that end at `ends`, that leaves the round's
+/// chip, `round` wide, its place in the top row before the buttons, which
+/// begin at `buttons`; where none does, as on a phone held upright, the
+/// fullest that ends before the buttons. On a phone held sideways a round's
+/// chip pushed under the top row would cover the fighters' tags.
+fn fullest_title(ends: [f32; 3], round: f32, buttons: f32) -> usize {
+    let fits = |room: f32| ends.iter().position(|end| end + room <= buttons);
+    fits(round + 2.0 * ROUND_GAP)
+        .or_else(|| fits(6.0))
+        .unwrap_or(ends.len() - 1)
+}
+
+/// Where a form of the title ends along the top.
+fn title_form_end((title, engine): &(String, Option<String>)) -> f32 {
+    let after_title = MARGIN + chip_width_at(title, 17.0);
+    match engine {
+        Some(engine) => after_title + 6.0 + chip_width_at(engine, 14.0),
+        None => after_title,
     }
+}
+
+/// Where the title's chips end along the top.
+fn title_end(layout: &Layout) -> f32 {
+    title_form_end(&title_forms()[shown_title(layout)])
 }
 
 /// Where the buttons along the top begin, from the left.
@@ -762,15 +778,25 @@ fn top_buttons_start(layout: &Layout) -> f32 {
 /// The sizes of the round chip's clock and of the counts at its sides.
 const ROUND_TEXT: f32 = 16.0;
 const COUNT_TEXT: f32 = 20.0;
+/// The room the round's chip keeps from the title and from the buttons.
+const ROUND_GAP: f32 = 8.0;
+
+/// How wide the round's chip is: as its longest text needs, so that it stays
+/// put as the clock and the counts change.
+fn round_width() -> f32 {
+    let measure = |text: &str, size: f32| measure_text(text, None, size as u16, 1.0).width;
+    measure("ROUND 3/3  0:59", ROUND_TEXT) + 2.0 * measure("88", COUNT_TEXT) + 48.0
+}
 
 /// Where the round's chip stands: in the top row between the title and the
 /// buttons where it fits, else in a row of its own under it, as on a phone
-/// held upright. It is as wide as its longest text needs, so that it stays
-/// put as the clock and the counts change.
+/// held upright.
 fn round_chip(layout: &Layout) -> Rect {
-    let measure = |text: &str, size: f32| measure_text(text, None, size as u16, 1.0).width;
-    let w = measure("ROUND 3/3  0:59", ROUND_TEXT) + 2.0 * measure("88", COUNT_TEXT) + 48.0;
-    let (from, to) = (title_end(layout) + 8.0, top_buttons_start(layout) - 8.0);
+    let w = round_width();
+    let (from, to) = (
+        title_end(layout) + ROUND_GAP,
+        top_buttons_start(layout) - ROUND_GAP,
+    );
     if to - from >= w {
         let x = ((layout.width - w) * 0.5).clamp(from, to - w);
         Rect::new(x, MARGIN, w, CHIP_HEIGHT)
@@ -1292,6 +1318,25 @@ mod tests {
         (390.0, 844.0, true),
         (844.0, 390.0, true),
     ];
+
+    /// The title gives way to the round's chip: first the engine's version
+    /// goes, then the game's, and the name always stays.
+    #[test]
+    fn the_title_leaves_the_round_its_place() {
+        // Where the title ends with both versions, with the game's, and as
+        // the name alone, and the width of the round's chip.
+        let (ends, round) = ([289.0, 192.0, 134.0], 188.0);
+        for (buttons, form, window) in [
+            (900.0, 0, "a PC's window"),
+            (464.0, 1, "a phone held sideways"),
+            (350.0, 2, "a narrower window"),
+            (200.0, 1, "a phone held upright, the round in its own row"),
+            (164.0, 2, "a small phone held upright"),
+            (100.0, 2, "a window with no room at all"),
+        ] {
+            assert_eq!(fullest_title(ends, round, buttons), form, "{window}");
+        }
+    }
 
     /// The left fighter has a button for each of its four moves, all on the
     /// screen under the fighters, none over another, at every size.

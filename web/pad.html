@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Fight: phone controller</title>
+<title>Fist of Newton: phone controller</title>
 <meta name="theme-color" content="#0f0f11">
 <link rel="icon" href="../icons/favicon-32.png" sizes="32x32" type="image/png">
 <!-- The phone controller of the Fight page (since v0.11): a phone that
@@ -146,7 +146,7 @@
 <body>
 <main>
   <section class="screen" id="join">
-    <h1>Fight</h1>
+    <h1>Fist of Newton</h1>
     <p>Play a fighter on the big screen, with your phone as the controller.</p>
     <input id="name" type="text" maxlength="12" autocomplete="nickname" autocapitalize="characters" spellcheck="false" placeholder="Your name" aria-label="Your name">
     <button class="action" id="join-button" type="button">Join</button>
@@ -154,7 +154,7 @@
   </section>
 
   <section class="screen" id="note">
-    <h1 id="note-title">Fight</h1>
+    <h1 id="note-title">Fist of Newton</h1>
     <p id="note-text"></p>
     <button class="action" id="again-button" type="button" hidden>Join again</button>
   </section>
@@ -234,7 +234,7 @@
     }
 
     if (!host) {
-      note("Fight", "Open this page by scanning the QR code on the game's big screen.", false);
+      note("Fist of Newton", "Open this page by scanning the QR code on the game's big screen.", false);
       return;
     }
     show("join");

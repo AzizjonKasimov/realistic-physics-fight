@@ -36,7 +36,7 @@ fn window_conf() -> Conf {
     #[cfg(target_arch = "wasm32")]
     let (window_width, window_height) = (1280, 720);
     Conf {
-        window_title: "Realistic Physics: Fight".to_owned(),
+        window_title: "Fist of Newton".to_owned(),
         window_width,
         window_height,
         high_dpi: true,
