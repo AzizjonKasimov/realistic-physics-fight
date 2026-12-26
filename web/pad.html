@@ -34,17 +34,16 @@
     overflow: hidden;
   }
   /* No zoom. Android keeps the page at its size from the viewport line
-     above, but iPhone Safari ignores user-scalable=no (since iOS 10),
-     and once anything zooms the page, a double tap zooms it too (WebKit
-     turns double-tap zoom off only while a page is at its start size).
-     So no pinch zoom anywhere; panning stays, for when the keyboard
-     covers the Join button. The controller (html.playing) takes no
-     gesture at all, at its edges too: the strips beside an iPhone's
-     notch and home bar are the page's padding, and touch-action reaches
-     everything inside. */
+     above, but an iPhone ignores user-scalable=no (since iOS 10). So no
+     pinch zoom anywhere; panning stays, for when the keyboard covers the
+     Join button. The controller (html.playing) takes no gesture at all, at
+     its edges too: the strips beside an iPhone's notch and home bar are the
+     page's padding, and touch-action reaches everything inside. It does not
+     stop an iPhone from zooming at quick taps, though: noZoom below does. */
   html { touch-action: pan-x pan-y; }
   html.playing { touch-action: none; }
   main {
+    transform-origin: 0 0;
     height: 100%;
     display: flex;
     flex-direction: column;
@@ -80,7 +79,8 @@
     background: var(--accent);
     color: #1a1408;
   }
-  .action:disabled { opacity: 0.5; }
+  /* A touch on it goes to the screen behind, where noZoom hears it. */
+  .action:disabled { opacity: 0.5; pointer-events: none; }
   #status { min-height: 1.4em; }
   /* The controller: a bar saying who you are, then the movement buttons on
      the left and the punches on the right, for two thumbs. */
@@ -200,6 +200,7 @@
     const nameInput = document.getElementById("name");
     const joinButton = document.getElementById("join-button");
     const status = document.getElementById("status");
+    const main = document.querySelector("main");
     const againButton = document.getElementById("again-button");
     const keys = Array.from(document.querySelectorAll(".key"));
 
@@ -219,6 +220,10 @@
       // The controller takes no pinch, pan, or double tap anywhere (the
       // style's html.playing).
       document.documentElement.classList.toggle("playing", id === "pad");
+      fit();
+    }
+    function playing() {
+      return document.documentElement.classList.contains("playing");
     }
     function note(title, text, canRetry) {
       document.getElementById("note-title").textContent = title;
@@ -451,6 +456,39 @@
       });
     });
     document.addEventListener("contextmenu", function (event) { event.preventDefault(); });
+
+    // An iPhone, in every browser, zooms the page at two quick taps on
+    // anything that takes no click, the buttons above too: WebKit asks
+    // touch-action about its other zooms but not about this one (its
+    // WKContentViewInteraction.mm, _didNotHandleTapAsClick). So the page
+    // takes such taps from it: every touch on the controller, whose buttons
+    // hear pointer events, which still come, and elsewhere a second tap soon
+    // after another, but for the name field and the screens' own buttons.
+    let lastTap = 0;
+    function noZoom(event) {
+      let quick = false;
+      if (event.type === "touchend") {
+        quick = event.timeStamp - lastTap < 500 && !event.target.closest("input, button");
+        lastTap = event.timeStamp;
+      }
+      if (event.cancelable && (playing() || quick)) {
+        event.preventDefault();
+      }
+    }
+    ["touchstart", "touchend"].forEach(function (type) {
+      document.addEventListener(type, noZoom, { passive: false });
+    });
+    // Should something zoom the page all the same, no touch could bring it
+    // back: the controller then shrinks into the part of the page that shows.
+    function fit() {
+      const seen = window.visualViewport;
+      main.style.transform = seen && seen.scale > 1.01 && playing()
+        ? "translate(" + seen.offsetLeft + "px, " + seen.offsetTop + "px) scale(" + 1 / seen.scale + ")" : "";
+    }
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", fit);
+      window.visualViewport.addEventListener("scroll", fit);
+    }
 
     function join() {
       const name = nameInput.value.trim();

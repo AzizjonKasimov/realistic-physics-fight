@@ -3,6 +3,10 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.19.2 (2026-12-26)
+
+- With an iPhone as the controller, the page no longer zooms in when you tap fast.
+
 ## v0.19.1 (2026-12-26)
 
 - The game has a name now: Fist of Newton. Nothing in the fights changed.
