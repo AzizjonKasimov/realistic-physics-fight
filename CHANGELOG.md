@@ -3,6 +3,11 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.21.1 (2026-12-26)
+
+- With an iPhone as the controller, the page no longer zooms in when you tap fast.
+- On an iPhone, a button could stay pressed after fast taps with two thumbs. Now it is let go as soon as no finger is on it.
+
 ## v0.21 (2026-12-26)
 
 - The fighters' flesh keeps its shape, as real flesh does: the more it is squeezed, the harder it pushes back, and it no longer turns inside out. Before, the chin went through the soft throat when a fighter bowed his head.

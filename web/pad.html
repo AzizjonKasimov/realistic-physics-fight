@@ -34,42 +34,71 @@
     overflow: hidden;
   }
   /* No zoom. Android keeps the page at its size from the viewport line
-     above, but iPhone Safari ignores user-scalable=no (since iOS 10),
-     and once anything zooms the page, a double tap zooms it too (WebKit
-     turns double-tap zoom off only while a page is at its start size).
-     So no pinch zoom anywhere; panning stays, for when the keyboard
-     covers the Join button. The controller (html.playing) takes no
-     gesture at all, at its edges too: the strips beside an iPhone's
-     notch and home bar are the page's padding, and touch-action reaches
-     everything inside. */
+     above, but an iPhone ignores user-scalable=no (since iOS 10). So no
+     pinch zoom anywhere; panning stays, for when the keyboard covers the
+     Join button. The controller (html.playing) takes no gesture at all, at
+     its edges too: the strips beside an iPhone's notch and home bar are the
+     page's padding, and touch-action reaches everything inside. It does not
+     stop an iPhone from zooming at quick taps, though: "No zoom at quick
+     taps" below does. */
   html { touch-action: pan-x pan-y; }
   html.playing { touch-action: none; }
   main {
+    transform-origin: 0 0;
     height: 100%;
     display: flex;
     flex-direction: column;
     padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   }
-  .screen { display: none; flex: 1; flex-direction: column; min-height: 0; }
+  /* Nothing narrower than the screen takes a touch itself ("No zoom at quick
+     taps" below): main takes them all, on a button too, but for the name
+     field, which is as wide as the screen as well. */
+  .screen { display: none; flex: 1; flex-direction: column; min-height: 0; pointer-events: none; }
   .screen.shown { display: flex; }
   #join, #note { justify-content: center; align-items: center; text-align: center; gap: 14px; padding: 10px; }
   h1 { margin: 0; font-size: 26px; color: var(--accent); letter-spacing: 0.04em; }
   p { margin: 0; max-width: 32em; line-height: 1.45; }
   .muted { color: var(--muted); font-size: 15px; }
-  input {
-    font: inherit;
-    font-size: 22px;
+  /* The name field reaches from one edge of the screen to the other, over an
+     iPhone's safe areas too. .field draws the frame one sees around the name. */
+  .field { position: relative; align-self: stretch; }
+  .field::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
     width: min(90vw, 360px);
-    padding: 12px 14px;
+    transform: translateX(-50%);
+    box-sizing: border-box;
     border-radius: 10px;
     border: 2px solid var(--border);
     background: var(--panel);
+  }
+  .field:focus-within::before { border-color: var(--accent); }
+  #name {
+    position: relative;
+    display: block;
+    width: 100vw;
+    margin: 0 0 0 calc(50% - 50vw);
+    padding: 14px 0;
+    pointer-events: auto;
+    -webkit-appearance: none;
+    appearance: none;
+    border: none;
+    border-radius: 0;
+    outline: none;
+    background: none;
+    font: inherit;
+    font-size: 22px;
     color: var(--text);
     text-align: center;
     text-transform: uppercase;
     -webkit-user-select: text;
     user-select: text;
   }
+  /* A name filled in by the browser would colour the whole row. */
+  #name:-webkit-autofill { -webkit-text-fill-color: var(--text); transition: background-color 100000s; }
   .action {
     font: inherit;
     font-size: 22px;
@@ -148,7 +177,9 @@
   <section class="screen" id="join">
     <h1>Fist of Newton</h1>
     <p>Play a fighter on the big screen, with your phone as the controller.</p>
-    <input id="name" type="text" maxlength="12" autocomplete="nickname" autocapitalize="characters" spellcheck="false" placeholder="Your name" aria-label="Your name">
+    <div class="field">
+      <input id="name" type="text" maxlength="12" autocomplete="nickname" autocapitalize="characters" spellcheck="false" placeholder="Your name" aria-label="Your name">
+    </div>
     <button class="action" id="join-button" type="button">Join</button>
     <p class="muted" id="status" aria-live="polite"></p>
   </section>
@@ -200,6 +231,7 @@
     const nameInput = document.getElementById("name");
     const joinButton = document.getElementById("join-button");
     const status = document.getElementById("status");
+    const main = document.querySelector("main");
     const againButton = document.getElementById("again-button");
     const keys = Array.from(document.querySelectorAll(".key"));
 
@@ -219,6 +251,7 @@
       // The controller takes no pinch, pan, or double tap anywhere (the
       // style's html.playing).
       document.documentElement.classList.toggle("playing", id === "pad");
+      fit();
     }
     function note(title, text, canRetry) {
       document.getElementById("note-title").textContent = title;
@@ -436,23 +469,97 @@
       update();
     }
 
-    keys.forEach(function (key) {
-      key.pointers = new Set();
-      key.addEventListener("pointerdown", function (event) {
-        event.preventDefault();
+    // Main hears every finger, and looks itself which button is under it ("No
+    // zoom at quick taps" below).
+    function keyAt(place) {
+      return keys.find(function (key) { return meant(key, place); });
+    }
+    keys.forEach(function (key) { key.pointers = new Set(); });
+    main.addEventListener("pointerdown", function (event) {
+      const key = keyAt(event);
+      if (key) {
         key.pointers.add(event.pointerId);
         update();
+      }
+    }, { passive: true });
+    ["pointerup", "pointercancel", "lostpointercapture"].forEach(function (type) {
+      main.addEventListener(type, function (event) {
+        keys.forEach(function (key) { key.pointers.delete(event.pointerId); });
+        update();
+      }, { passive: true });
+    });
+    // Where two thumbs tap fast, an iPhone may never bring a finger's
+    // pointerup, but its next touchend tells which fingers are left. So a
+    // button is let go when none of them came down on it.
+    const cameDownOn = new Map();
+    document.addEventListener("touchstart", function (event) {
+      Array.from(event.changedTouches).forEach(function (finger) {
+        cameDownOn.set(finger.identifier, keyAt(finger));
       });
-      ["pointerup", "pointercancel", "lostpointercapture"].forEach(function (type) {
-        key.addEventListener(type, function (event) {
-          key.pointers.delete(event.pointerId);
-          update();
+    }, { passive: true });
+    ["touchend", "touchcancel"].forEach(function (type) {
+      document.addEventListener(type, function (event) {
+        const left = Array.from(event.touches).map(function (finger) {
+          return cameDownOn.has(finger.identifier) ? cameDownOn.get(finger.identifier) : keyAt(finger);
         });
-      });
+        Array.from(event.changedTouches).forEach(function (finger) { cameDownOn.delete(finger.identifier); });
+        keys.forEach(function (key) {
+          if (!left.includes(key)) {
+            key.pointers.clear();
+          }
+        });
+        update();
+      }, { passive: true });
     });
     document.addEventListener("contextmenu", function (event) { event.preventDefault(); });
 
+    // No zoom at quick taps. An iPhone, in every browser, zooms the page at
+    // two quick taps when it finds that nothing took a tap, whatever
+    // touch-action says (WebKit's WKContentViewInteraction.mm,
+    // _didNotHandleTapAsClick). It finds that when nobody called
+    // preventDefault on the tap's click, a button's too, and when the tap ends
+    // on another element than it began on: after Join the controller comes up
+    // under the finger. So main, which is always there, takes every tap, and
+    // looks itself which button was meant.
+    // Now and then iOS finds no taker all the same: for one of many fast taps
+    // on a phone that is slow to answer, or for a tap left over from before the
+    // page was loaded again. It then zooms to the box under the finger, by as
+    // much as makes the box fill the screen. So no box that takes a touch may
+    // be narrower than the screen: there is then nothing to zoom to.
+    // No listener here may hold back a touch either (a touch or pointer
+    // listener that is not passive): iOS then waits for the page's answer to
+    // each touch, and a phone that is slow to answer misses the next taps.
+    main.addEventListener("click", function (event) {
+      event.preventDefault();
+      if (meant(joinButton, event)) {
+        join();
+      } else if (meant(againButton, event)) {
+        show("join");
+        joinButton.disabled = false;
+        status.textContent = "";
+      }
+    });
+    function meant(button, event) {
+      const box = button.getBoundingClientRect();
+      return event.target === button || // from a keyboard or a screen reader
+        (event.clientX > box.left && event.clientX < box.right && event.clientY > box.top && event.clientY < box.bottom);
+    }
+    // Should something zoom the page all the same, no touch could bring it
+    // back: the controller then shrinks into the part of the page that shows.
+    function fit() {
+      const seen = window.visualViewport;
+      main.style.transform = seen && seen.scale > 1.01 && document.documentElement.classList.contains("playing")
+        ? "translate(" + seen.offsetLeft + "px, " + seen.offsetTop + "px) scale(" + 1 / seen.scale + ")" : "";
+    }
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", fit);
+      window.visualViewport.addEventListener("scroll", fit);
+    }
+
     function join() {
+      if (joinButton.disabled) { // already connecting
+        return;
+      }
       const name = nameInput.value.trim();
       try {
         localStorage.setItem("fight-pad-name", name);
@@ -471,16 +578,10 @@
       }
       connect();
     }
-    joinButton.addEventListener("click", join);
     nameInput.addEventListener("keydown", function (event) {
       if (event.key === "Enter") {
         join();
       }
-    });
-    againButton.addEventListener("click", function () {
-      show("join");
-      joinButton.disabled = false;
-      status.textContent = "";
     });
   })();
 </script>
