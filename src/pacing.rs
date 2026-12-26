@@ -66,8 +66,10 @@ impl Default for Pacing {
 
 impl Pacing {
     /// How many steps of `step` seconds a frame runs that came `frame`
-    /// seconds after the one before began.
-    pub fn steps(&mut self, frame: f64, step: f64) -> u32 {
+    /// seconds after the one before began, the fight running at `speed`: 1 at
+    /// its own, less in slow motion (`impact.rs`), where most frames run none
+    /// and draw the fight a little further on between two steps (`between`).
+    pub fn steps(&mut self, frame: f64, speed: f64, step: f64) -> u32 {
         let frame = frame.clamp(0.0, LONGEST_FRAME);
         // The frame before finished its work in under half the time until
         // this one came: it waited for the screen, and came a refresh or a
@@ -86,7 +88,7 @@ impl Pacing {
         } else {
             1
         };
-        self.owed += frame;
+        self.owed += frame * speed;
         let due = (self.owed / step).round().max(0.0) as u32;
         // A late frame owes more than one refresh's steps: the rest of the
         // time is let go rather than owed on.
@@ -131,7 +133,7 @@ mod tests {
         frames
             .iter()
             .map(|&frame| {
-                let steps = pacing.steps(frame, STEP);
+                let steps = pacing.steps(frame, 1.0, STEP);
                 pacing.worked(work_ms / 1000.0);
                 steps
             })
@@ -180,7 +182,7 @@ mod tests {
                 pacing.worked(work);
             }
             first = false;
-            pacing.steps(frame, STEP)
+            pacing.steps(frame, 1.0, STEP)
         }
     }
 
@@ -213,6 +215,24 @@ mod tests {
             steps[1..].iter().all(|&steps| steps == 2),
             "30 Hz: {steps:?}"
         );
+    }
+
+    /// In slow motion at a quarter of the fight's speed a 60 Hz screen runs a
+    /// step every fourth frame, and each frame draws the fight a quarter of a
+    /// step further on, so that it moves as smoothly as at its own speed.
+    #[test]
+    fn slow_motion_moves_on_with_every_frame() {
+        let mut pacing = Pacing::default();
+        let (mut steps, mut shown) = (0, Vec::new());
+        for _ in 0..240 {
+            steps += pacing.steps(1.0 / 60.0, 0.25, STEP);
+            pacing.worked(0.004);
+            shown.push(f64::from(steps) + pacing.between(STEP));
+        }
+        assert_eq!(steps, 60);
+        for pair in shown.windows(2) {
+            assert!((pair[1] - pair[0] - 0.25).abs() < 1.0e-9, "{pair:?}");
+        }
     }
 
     /// A phone at 60 Hz whose step takes 12 ms and drawing 1 ms, so that one

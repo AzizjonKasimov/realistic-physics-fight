@@ -8,7 +8,9 @@
 //! bouts' rounds S seconds long (default 30), `RP_ROUNDS=N` plays N of them
 //! with the game's ten seconds' rest between (default 1), and `RP_LEVEL` /
 //! `RP_PLAYER` / `RP_SEED` keep one level (`dummy` too, a free fight as long
-//! as the bout would be), player, or seed. `RP_KEEP=S` has the players keep
+//! as the bout would be), player, or seed. Each bout is against one of the
+//! game's opponents in their turn (`style.rs`); `RP_STYLE` keeps one, or the
+//! plain one (`opponent`) the tests play, which had every fight until v0.21. `RP_KEEP=S` has the players keep
 //! fighting S seconds once each bout is over, as the card's button does
 //! (`Game::keep_fighting`), and prints what those seconds held; the counts
 //! below go on through them. `RP_FALLS=1` prints each time a fighter went
@@ -78,6 +80,7 @@ use crate::bout::{self, Outcome, Rules};
 use crate::controls::Act;
 use crate::game::{Feel, Game, LEFT, RIGHT};
 use crate::opponent::{Level, CLOSE, REACH};
+use crate::style::{self, Style};
 
 /// A scripted player for the left fighter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,6 +213,54 @@ impl Script {
     }
 }
 
+/// Plays `game` for `seconds`, or until it ends, with `player` playing the
+/// left fighter, its own draws following from `seed`, and `watch` shown the
+/// game after each step: for read-outs of what a whole bout is like for its
+/// player (`readouts.rs`).
+pub fn watch_bout(
+    mut game: Game,
+    player: Player,
+    seed: u64,
+    seconds: f64,
+    mut watch: impl FnMut(&Game),
+) {
+    let mut script = Script::new(player, seed ^ 0x5EED);
+    let dt = game.world.materials().fixed_dt;
+    for _ in 0..(seconds / dt).round() as usize {
+        if game.outcome().is_some() {
+            break;
+        }
+        script.play(&mut game, dt);
+        game.step();
+        watch(&game);
+    }
+}
+
+/// Plays `game` as the game's own loop does, a frame of `frame` seconds at a
+/// time for `seconds` of the player's time, slow motion included, with
+/// `player` playing the left fighter and `watch` shown the game each frame.
+pub fn watch_live(
+    mut game: Game,
+    player: Player,
+    seed: u64,
+    seconds: f64,
+    frame: f64,
+    mut watch: impl FnMut(&Game),
+) {
+    let mut script = Script::new(player, seed ^ 0x5EED);
+    let dt = game.world.materials().fixed_dt;
+    for _ in 0..(seconds / frame).round() as usize {
+        if game.outcome().is_some() {
+            break;
+        }
+        for _ in 0..game.steps_due(frame) {
+            script.play(&mut game, dt);
+            game.step();
+        }
+        watch(&game);
+    }
+}
+
 /// What a bout came to.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tally {
@@ -283,9 +334,9 @@ const CARD_SECONDS: f64 = 2.5;
 /// clean punch slow.
 pub const SLOW_SPEEDS: [f64; 3] = [6.5, 7.0, 7.5];
 
-/// Plays a bout of `rules` against an opponent of `level`, its decisions
-/// following from `seed`, with `player` playing the left fighter.
-pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally {
+/// Plays a bout of `rules` against `who` at `level`, his decisions following
+/// from `seed`, with `player` playing the left fighter.
+pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rules) -> Tally {
     // `RP_AIS=FOLDER` has the fighters moved by a training run's AIs (its
     // `ais` folder) in place of those built into the engine
     // (`rp::use_ais_from`); chosen once for every bout.
@@ -350,7 +401,7 @@ pub fn play_bout(level: Level, player: Player, seed: u64, rules: Rules) -> Tally
         .and_then(|value| value.parse::<f64>().ok());
     // Each bone showing now, and whether it came out beside torn skin.
     let mut wounded: Vec<bool> = Vec::new();
-    let mut game = Game::with(seed, level, rules, materials);
+    let mut game = Game::against(who, seed, level, rules, materials);
     let mut script = Script::new(player, seed ^ 0x5EED);
     let dt = game.world.materials().fixed_dt;
     let mut tally = Tally::default();
@@ -1175,7 +1226,8 @@ mod tests {
                             let Some(&(level, player, seed)) = bouts.get(index) else {
                                 break done;
                             };
-                            done.push((index, play_bout(level, player, seed, rules)));
+                            let tally = play_bout(style::PLAIN, level, player, seed, rules);
+                            done.push((index, tally));
                         }
                     })
                 })
@@ -1459,6 +1511,9 @@ mod tests {
         };
         let only_level = std::env::var("RP_LEVEL").ok();
         let only_player = std::env::var("RP_PLAYER").ok();
+        let only_style = std::env::var("RP_STYLE")
+            .ok()
+            .map(|name| style::named(&name).expect("RP_STYLE names an opponent"));
         let mut jobs = Vec::new();
         for level in Level::ALL {
             // The dummy, no bout at all, only when it is asked for.
@@ -1485,9 +1540,18 @@ mod tests {
         let results: Vec<(Level, Player, u64, Tally)> = std::thread::scope(|scope| {
             let handles: Vec<_> = jobs
                 .iter()
-                .map(|&(level, player, seed)| {
-                    scope
-                        .spawn(move || (level, player, seed, play_bout(level, player, seed, rules)))
+                .enumerate()
+                .map(|(bout, &(level, player, seed))| {
+                    let who = only_style.unwrap_or(style::ALL[bout % style::ALL.len()]);
+                    scope.spawn(move || {
+                        let tally = play_bout(who, level, player, seed, rules);
+                        println!(
+                            "{} {player:?} seed {seed}: against {}",
+                            level.name(),
+                            who.name
+                        );
+                        (level, player, seed, tally)
+                    })
                 })
                 .collect();
             handles

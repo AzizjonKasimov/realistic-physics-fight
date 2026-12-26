@@ -33,6 +33,12 @@
 //! differ in how late it sees, how often it notices, and how often it
 //! picks well, so it can be beaten.
 //!
+//! Who he is shapes all of that (`style.rs`): one crowds the player, one hits
+//! and is gone, one waits for the player's punch, and so on. Hurt, some get
+//! angry and some careful, for some seconds; and any of them, behind on
+//! punches as the last round runs out, goes all in, as the score and the
+//! clock on the screen tell him to.
+//!
 //! A fourth level is no opponent at all: the dummy only stands there, for a
 //! player who wants to punch as much as they like (the user's wish,
 //! 2026-12-22). It gets up when it is knocked down, and does nothing else.
@@ -42,6 +48,7 @@ use std::collections::VecDeque;
 use realistic_physics as rp;
 
 use crate::controls::Act;
+use crate::style::{self, Style, Temper};
 
 /// How hard the opponent is to beat, chosen before a fight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +204,28 @@ const STEP_SECONDS: f64 = 1.0 / 60.0;
 /// How long the other fighter's punching stays on its mind, in seconds:
 /// each punch it saw counts one, fading to nothing over this long.
 const PRESSURE_SECONDS: f64 = 3.0;
+/// Where an opponent who lurks out of reach waits, in body heights: from
+/// farther he comes nearer first, and one step in from there is in reach.
+const LURKS_AT: f64 = 0.74;
+/// How soon he steps out again once a player has followed him into reach, in
+/// seconds, on average.
+const SLIPS_SECONDS: f64 = 0.45;
+/// How near an opponent who presses comes, in body heights.
+const PRESSED_TO: f64 = 0.48;
+/// How long after a blow that hurt him an opponent stays angry or careful, in
+/// seconds, how much shorter an angry one's waits are, and how long a careful
+/// one stays out of reach at a time.
+const TEMPER_SECONDS: f64 = 8.0;
+const ANGRY: f64 = 0.45;
+const CAREFUL_LURKS: (f64, f64) = (1.6, 3.0);
+/// How long before the last bell an opponent who is behind goes all in, in
+/// seconds, and how much shorter his waits are then.
+pub const LAST_PUSH_SECONDS: f64 = 20.0;
+const LAST_PUSH: f64 = 0.5;
+/// How much longer than his own the waits of one who builds up are at first,
+/// and how much shorter once he is going.
+const GATHERS: (f64, f64) = (2.4, 0.35);
+
 /// How often it only feints as its time to punch comes: it throws nothing for
 /// so many seconds, and from farther than `FEINT_REACH` it steps in first.
 const FEINT_SHARE: f64 = 0.25;
@@ -219,6 +248,22 @@ const PICK_PUNCH_SECONDS: (f64, f64) = (0.45, 0.55);
 /// How much longer it waits between its own punches for each whole share of
 /// its own arms' strength lost: tired by a fifth, twice as long.
 const PACING: f64 = 5.0;
+
+impl Traits {
+    /// These, as a fighter of `style` has them.
+    fn shaped(self, style: Style) -> Traits {
+        let times = |(least, most): (f64, f64), by: f64| (least * by, most * by);
+        Traits {
+            counter: (self.counter * style.counters).min(0.97),
+            hold_off: self.hold_off * style.holds_off,
+            idle: self.idle * style.holds_off,
+            attack_gap: times(self.attack_gap, style.wait),
+            counter_gap: times(self.counter_gap, style.counter_wait),
+            outlast: (self.outlast * style.yields).min(1.0),
+            ..self
+        }
+    }
+}
 
 /// How long a move it decided on may wait while it is busy (its own punch
 /// still out, or a step under way) before it gives the move up, in seconds.
@@ -244,6 +289,9 @@ pub struct Sight {
     /// Punching does not tire the other fighter (a free fight): there is no
     /// waiting for its flurry to end.
     pub tireless: bool,
+    /// The last round is running out and the other fighter has landed more
+    /// clean punches, as the score and the clock on the screen show.
+    pub losing_late: bool,
 }
 
 /// What the opponent knows of itself, at once: what it is doing, whether
@@ -254,6 +302,8 @@ pub struct Itself {
     pub doing: rp::Doing,
     pub room_behind: bool,
     pub tiredness: f64,
+    /// How many times a blow has hurt him: dazed him, or knocked him down.
+    pub hurt: u32,
 }
 
 /// Something it has decided to do.
@@ -279,7 +329,21 @@ struct Decided {
 #[derive(Clone, Debug)]
 pub struct Opponent {
     level: Level,
+    /// Who he is, and the way he fights now: his own, but for one who keeps
+    /// changing it.
+    who: Style,
+    style: Style,
     traits: Traits,
+    /// Seconds until he takes up another way of fighting, if he does so.
+    changes_in: f64,
+    /// Seconds until he comes in from where he lurks.
+    comes_in: f64,
+    /// How far one who builds up has got going, from 0 to 1.
+    going: f64,
+    /// How many times he has been hurt, and for how many seconds more he
+    /// stays angry or careful about the last.
+    hurt: u32,
+    temper: f64,
     /// The state of its random draws (xorshift64*, Vigna 2016), never zero.
     state: u64,
     /// What it saw on each of the last steps, the newest last, and how many
@@ -314,12 +378,19 @@ pub struct Opponent {
 }
 
 impl Opponent {
-    /// An opponent of `level` whose decisions follow from `seed`, the same
-    /// for the same seed.
-    pub fn new(level: Level, seed: u64) -> Opponent {
+    /// An opponent of `level` who fights as `who` does, his decisions
+    /// following from `seed`, the same for the same seed.
+    pub fn new(level: Level, who: Style, seed: u64) -> Opponent {
         let mut opponent = Opponent {
             level,
-            traits: level.traits(),
+            who,
+            style: who,
+            traits: level.traits().shaped(who),
+            changes_in: 0.0,
+            comes_in: 0.0,
+            going: 0.0,
+            hurt: 0,
+            temper: 0.0,
             state: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
             seen: VecDeque::with_capacity(MEMORY),
             steps: 0,
@@ -345,6 +416,11 @@ impl Opponent {
         self.level
     }
 
+    /// Who he is.
+    pub fn who(&self) -> Style {
+        self.who
+    }
+
     /// A fresh round: it comes out of its corner with nothing on its mind,
     /// what it saw and decided before the rest forgotten.
     pub fn new_round(&mut self) {
@@ -360,6 +436,9 @@ impl Opponent {
         self.next_counter = 0.0;
         self.attack_in = self.between(self.traits.attack_gap);
         self.idle_in = 0.0;
+        self.comes_in = self.style.lurks.map_or(0.0, |lurks| self.between(lurks));
+        // The rest has cost one who builds up half of what he had.
+        self.going *= 0.5;
     }
 
     /// Lets `dt` seconds pass with `sight` on the screen and itself as
@@ -373,6 +452,7 @@ impl Opponent {
         }
         self.seen.push_back(sight);
         self.steps += 1;
+        self.feel(dt, me);
         self.pressure = (self.pressure - dt / PRESSURE_SECONDS).max(0.0);
         self.clock += dt;
         while self
@@ -401,6 +481,65 @@ impl Opponent {
             self.take_in(then, now, me);
         }
         self.act(dt, me)
+    }
+
+    /// What he feels himself, `dt` seconds on: a blow that hurt him, which
+    /// some take badly; himself getting going; and, for one who keeps changing
+    /// his way of fighting, that it is time to.
+    fn feel(&mut self, dt: f64, me: Itself) {
+        self.temper = (self.temper - dt).max(0.0);
+        if me.hurt != self.hurt {
+            self.hurt = me.hurt;
+            self.going = 0.0;
+            if self.who.temper != Temper::Cool {
+                self.temper = TEMPER_SECONDS;
+                self.comes_in = 0.0;
+            }
+        }
+        if self.who.gathers > 0.0 && !me.doing.fallen {
+            self.going = (self.going + dt / self.who.gathers).min(1.0);
+        }
+        if let Some(changes) = self.who.changes {
+            self.changes_in -= dt;
+            if self.changes_in <= 0.0 {
+                self.changes_in = self.between(changes);
+                let others: Vec<Style> = style::ALL
+                    .into_iter()
+                    .filter(|other| other.changes.is_none() && other.name != self.style.name)
+                    .collect();
+                let pick = (self.unit() * others.len() as f64) as usize;
+                self.style = others[pick.min(others.len() - 1)];
+                self.traits = self.level.traits().shaped(self.style);
+                self.comes_in = self.style.lurks.map_or(0.0, |lurks| self.between(lurks));
+                self.attack_in = self.attack_in.min(0.6);
+            }
+        }
+    }
+
+    fn angry(&self) -> bool {
+        self.temper > 0.0 && self.who.temper == Temper::Angry
+    }
+
+    /// How long he stays out of reach before he comes in, if he does: always,
+    /// or while he is careful.
+    fn lurks(&self) -> Option<(f64, f64)> {
+        if self.temper > 0.0 && self.who.temper == Temper::Careful {
+            return Some(CAREFUL_LURKS);
+        }
+        if self.angry() || self.last.losing_late {
+            return None;
+        }
+        self.style.lurks
+    }
+
+    /// Whether an attack of his under way goes on although he is hit or
+    /// punched at.
+    fn shrugs_it_off(&mut self) -> bool {
+        let attacking = self
+            .plan
+            .iter()
+            .any(|decided| matches!(decided.planned, Planned::Act(Act::Jab | Act::Cross)));
+        attacking && self.style.stubborn > 0.0 && self.chance(self.style.stubborn)
     }
 
     /// Takes in what changed from `then` to `now`, one step it saw, and
@@ -436,8 +575,14 @@ impl Opponent {
         // making room or holding off, and throws nothing into it; once the
         // fighter has tired, it counters, as it does at once against one that
         // never tires: waited out, that one's flurry has no end.
-        let storm = self.flurrying() && now.their_tiredness < TIRED && !now.tireless;
-        if now.hit && self.notices() {
+        // One who never gives ground stands in the storm and answers it.
+        let storm = self.flurrying()
+            && now.their_tiredness < TIRED
+            && !now.tireless
+            && self.style.yields > 0.0;
+        if (now.hit || their_punch) && self.shrugs_it_off() {
+            // Nothing stops him now.
+        } else if now.hit && self.notices() {
             self.hit_me(me, storm);
         } else if their_punch && in_reach && self.notices() {
             if storm && self.chance(self.traits.outlast) {
@@ -464,7 +609,7 @@ impl Opponent {
         }
         if step_began(false) && self.notices() {
             // It follows a fighter who steps back out of its reach.
-            if now.apart + 0.13 > REACH && self.chance(0.8) {
+            if now.apart + 0.13 > REACH && self.lurks().is_none() && self.chance(0.8) {
                 let wait = self.between((0.05, 0.25));
                 self.decide(wait, Planned::Act(Act::StepIn));
             }
@@ -477,12 +622,13 @@ impl Opponent {
     fn hit_me(&mut self, me: Itself, storm: bool) {
         let draw = self.unit();
         let holds_off = if storm { 0.8 } else { self.traits.hold_off };
+        let gives = holds_off + 0.2 * self.style.yields;
         if draw < holds_off {
             self.hold_off(0.5, 0.9);
-        } else if draw < holds_off + 0.2 && me.room_behind {
+        } else if draw < gives && me.room_behind {
             self.forget_plan();
             self.decide(0.0, Planned::Act(Act::StepOut));
-        } else if draw < holds_off + 0.35 && !storm {
+        } else if draw < gives + self.style.fires_back && !storm {
             self.forget_plan();
             let punch = self.pick_punch();
             self.decide(0.0, Planned::Act(punch));
@@ -492,8 +638,16 @@ impl Opponent {
     /// The other fighter steps in: it holds off, a longer or a shorter while,
     /// makes room, or meets it with a jab.
     fn read_step_in(&mut self, me: Itself) {
-        let choices: &[(u32, u8)] = &[(40, 0), (15, 1), (20, 2), (25, 3)];
-        match self.weighted(choices) {
+        // Less likely to hold off or give ground the less he does so at all.
+        let share = |weight: f64, by: f64| (weight * by).round() as u32;
+        let (holds, yields) = (self.style.holds_off, self.style.yields);
+        let choices = [
+            (share(40.0, holds), 0u8),
+            (share(15.0, holds), 1),
+            (share(20.0, yields), 2),
+            (25, 3),
+        ];
+        match self.weighted(&choices) {
             0 => self.hold_off(0.5, 0.8),
             1 => self.hold_off(0.35, 0.55),
             2 if me.room_behind => {
@@ -501,8 +655,14 @@ impl Opponent {
                 self.decide(0.0, Planned::Act(Act::StepOut));
             }
             _ => {
+                // A jab, his quickest, but for one who only crosses.
+                let punch = if self.style.crosses < 1.0 {
+                    Act::Jab
+                } else {
+                    Act::Cross
+                };
                 self.forget_plan();
-                self.decide(0.0, Planned::Act(Act::Jab));
+                self.decide(0.0, Planned::Act(punch));
             }
         }
     }
@@ -522,7 +682,7 @@ impl Opponent {
             return false;
         }
         self.forget_plan();
-        let punch = if self.chance(0.6) {
+        let punch = if self.chance(self.style.crosses.max(0.6)) {
             Act::Cross
         } else {
             Act::Jab
@@ -557,7 +717,32 @@ impl Opponent {
     fn pace(&self, me: Itself, seen: Sight) -> f64 {
         let resting = 1.0 + PACING * me.tiredness;
         let pressing = 1.0 - 0.5 * self.traits.press * (seen.their_tiredness / TIRED).min(1.0);
-        resting * pressing
+        let gathering = if self.who.gathers > 0.0 {
+            GATHERS.0 + (GATHERS.1 - GATHERS.0) * self.going
+        } else {
+            1.0
+        };
+        let angry = if self.angry() { ANGRY } else { 1.0 };
+        let pushing = if seen.losing_late { LAST_PUSH } else { 1.0 };
+        resting * pressing * gathering * angry * pushing
+    }
+
+    /// Decides on an attack whose first punch is thrown in `wait` seconds: as
+    /// many punches as his style has it, each as soon as the one before is
+    /// back; and after it, if that is his way, a step back out.
+    fn attack(&mut self, wait: f64) {
+        let burst = self.style.burst;
+        let choices: Vec<(u32, usize)> = burst.iter().copied().zip(1..).collect();
+        let punches = self.weighted(&choices);
+        let mut at = wait;
+        for _ in 0..punches {
+            let punch = self.pick_punch();
+            self.decide(at, Planned::Act(punch));
+            at += self.between(COMBO_CROSS);
+        }
+        if self.chance(self.style.leaves) {
+            self.decide(at - 0.1, Planned::Act(Act::StepOut));
+        }
     }
 
     /// Holds off for between `shortest` and `longest` seconds.
@@ -641,14 +826,39 @@ impl Opponent {
                 return picks.then_some(Act::StepIn);
             }
             let they_come = seen.them.step.is_some_and(|step| step.forward);
+            if let Some(lurks) = self.lurks().filter(|_| seen.apart <= LURKS_AT) {
+                // Out of reach by choice: he waits his time, then comes in
+                // with an attack for the end of the step.
+                self.comes_in -= dt;
+                if self.comes_in > 0.0 {
+                    return None;
+                }
+                self.comes_in = self.between(lurks) * self.pace(me, seen);
+                let wait = self.between(PICK_PUNCH_SECONDS);
+                if self.style.burst.is_empty() {
+                    let punch = self.pick_punch();
+                    self.decide(wait, Planned::Act(punch));
+                } else {
+                    self.attack(wait);
+                }
+                return Some(Act::StepIn);
+            }
             return (!they_come && self.chance(dt / 0.25)).then_some(Act::StepIn);
+        }
+        if self.lurks().is_some() && me.room_behind && self.chance(dt / SLIPS_SECONDS) {
+            return Some(Act::StepOut);
+        }
+        let presses = self.style.presses;
+        if seen.apart > PRESSED_TO && presses > 0.0 && self.chance(dt * presses) {
+            return Some(Act::StepIn);
         }
         let make_room = if seen.apart < CROWDED {
             CROWDED_SECONDS
         } else {
             2.5
         };
-        if seen.apart < CLOSE && me.room_behind && self.chance(dt / make_room) {
+        let gives = seen.apart < CROWDED || self.style.yields > 0.0;
+        if seen.apart < CLOSE && gives && me.room_behind && self.chance(dt / make_room) {
             return Some(Act::StepOut);
         }
         if self.idle_in <= 0.0 {
@@ -670,6 +880,11 @@ impl Opponent {
             self.decide(wait, Planned::Feint);
             return Some(Act::StepIn);
         }
+        if !self.style.burst.is_empty() {
+            let wait = if feint { FEINT_SECONDS } else { 0.0 };
+            self.attack(wait);
+            return None;
+        }
         let punch = self.pick_punch();
         if punch == Act::Jab && self.chance(self.traits.combo) {
             // A jab and a cross; behind a feinted jab, the cross alone.
@@ -683,9 +898,9 @@ impl Opponent {
         Some(punch)
     }
 
-    /// A punch of its own: mostly jabs.
+    /// A punch of its own: a jab, or a cross as often as its style has it.
     fn pick_punch(&mut self) -> Act {
-        if self.chance(0.6) {
+        if self.chance(1.0 - self.style.crosses) {
             Act::Jab
         } else {
             Act::Cross
@@ -800,11 +1015,12 @@ mod tests {
     /// `sights`, a step each, its own fighter standing free with room
     /// behind it.
     fn watch(level: Level, seed: u64, sights: &[Sight]) -> Vec<Option<Act>> {
-        let mut opponent = Opponent::new(level, seed);
+        let mut opponent = Opponent::new(level, style::PLAIN, seed);
         let me = Itself {
             doing: rp::Doing::default(),
             room_behind: true,
             tiredness: 0.0,
+            hurt: 0,
         };
         sights
             .iter()
@@ -989,7 +1205,7 @@ mod tests {
     #[test]
     fn it_feints_now_and_then() {
         let feints = |apart: f64| {
-            let mut opponent = Opponent::new(Level::Hard, 4);
+            let mut opponent = Opponent::new(Level::Hard, style::PLAIN, 4);
             let me = Itself {
                 room_behind: true,
                 ..Itself::default()

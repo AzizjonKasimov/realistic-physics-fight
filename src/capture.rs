@@ -23,10 +23,18 @@
 //! --from STEP       from that step on (default the first): the steps before
 //!                   are played without a picture, so that a moment late in
 //!                   a bout is there in seconds
+//! --live            films the game as its player sees it, a picture for each
+//!                   60th of a second of the player's time: in the slow
+//!                   motion of a hard hit several pictures show one step, and
+//!                   `--every N` keeps every Nth picture, numbered through;
+//!                   its sound begins with its first picture
 //! --seed S          what the computer opponent's decisions follow from
 //!                   (default 1)
 //! --level L         the opponent's level: easy, normal (the default),
 //!                   hard, or dummy, which only stands there
+//! --against NAME    who the opponent is (`style.rs`): gravity, orbit,
+//!                   reaction, force, inertia, or chaos; the plain one the
+//!                   bout trial plays unless given
 //! --rounds N        how many rounds the bout has (default 3)
 //! --round-seconds S how long a round lasts (default 60), and the rest
 //! --break-seconds S between two (default 10): shorter for films of a
@@ -97,6 +105,7 @@ use crate::hud::{self, Layout, Prompts};
 use crate::opponent::Level;
 use crate::pads::PadKind;
 use crate::page::button_name;
+use crate::style::{self, Style};
 
 /// A capture asked for on the command line.
 pub struct Request {
@@ -106,8 +115,11 @@ pub struct Request {
     every: Option<usize>,
     /// The first step `every` saves the screen on (`--from`).
     from: usize,
+    /// Films the game as its player sees it (`--live`).
+    live: bool,
     seed: u64,
     level: Level,
+    who: Style,
     rules: Rules,
     touch: bool,
     sandbox: bool,
@@ -138,6 +150,10 @@ enum Step {
     Show(Button),
     Release,
 }
+
+/// The length of a picture filmed live (`--live`), in seconds: a frame of a 60
+/// Hz screen.
+const LIVE_FRAME: f64 = 1.0 / 60.0;
 
 /// The window size `--size` asks for, if any.
 pub fn window_size() -> Option<(i32, i32)> {
@@ -243,8 +259,18 @@ pub fn request() -> Option<Request> {
         frames: number("--frames"),
         every: number("--every"),
         from: number("--from").unwrap_or(0),
+        live: args.iter().any(|arg| arg == "--live"),
         seed: number("--seed").unwrap_or(1) as u64,
         level,
+        who: value(&args, "--against").map_or(style::PLAIN, |name| {
+            style::named(&name).unwrap_or_else(|| {
+                let names = style::ALL.map(|style| style.name.to_ascii_lowercase());
+                fail(&format!(
+                    "--against wants {}, not `{name}`",
+                    names.join(", ")
+                ))
+            })
+        }),
         rules,
         touch: args.iter().any(|arg| arg == "--touch"),
         sandbox: args.iter().any(|arg| arg == "--sandbox"),
@@ -456,7 +482,13 @@ pub async fn run(request: Request) {
     // The engine lays them over the body the AI learned on, whose own
     // settings would win over the materials' otherwise.
     realistic_physics::scenarios::use_settings(from_the_start);
-    let mut game = Game::with(request.seed, request.level, request.rules, materials);
+    let mut game = Game::against(
+        request.who,
+        request.seed,
+        request.level,
+        request.rules,
+        materials,
+    );
     let length: usize = match &request.replay {
         Some(replay) => replay.len(),
         None => request
@@ -485,7 +517,17 @@ pub async fn run(request: Request) {
             realistic_physics::sound::Mixdown::new(bank, game.world.materials().fixed_dt),
         )
     });
+    // The pictures filmed live so far, saved or not.
+    let mut filmed = 0;
     for frame in 0..frames {
+        // Filmed live, the frames of slow motion that bring no step yet are
+        // pictures too, and as long in the sound.
+        while request.live && game.running && game.steps_due(LIVE_FRAME) == 0 {
+            film(&mut game, &request, &shown, frame, &mut filmed).await;
+            if let Some((_, mix)) = sound.as_mut().filter(|_| frame >= request.from) {
+                mix.step(&realistic_physics::sound::Heard::default());
+            }
+        }
         for (_, name, value) in request
             .settings
             .iter()
@@ -525,7 +567,10 @@ pub async fn run(request: Request) {
             None => {}
         }
         if let Some((foley, mix)) = sound.as_mut() {
-            mix.step(&foley.hear(&game.world));
+            let heard = foley.hear(&game.world);
+            if !request.live || frame + 1 >= request.from {
+                mix.step(&heard);
+            }
         }
         let side = |fighter: usize| if fighter == LEFT { "left" } else { "right" };
         // Each move either fighter sets off, the computer opponent's too, as
@@ -591,7 +636,9 @@ pub async fn run(request: Request) {
             };
             println!("step {}: {how}", frame + 1);
         }
-        if let Some(every) = request.every.filter(|&every| every > 0) {
+        if request.live {
+            film(&mut game, &request, &shown, frame + 1, &mut filmed).await;
+        } else if let Some(every) = request.every.filter(|&every| every > 0) {
             if frame + 1 >= request.from && (frame + 1) % every == 0 {
                 save(&game, &request, &shown, Some(frame + 1)).await;
             }
@@ -620,8 +667,33 @@ fn layout(request: &Request) -> Layout {
     );
     if let Some(floor) = request.floor {
         layout.bottom = floor;
+        layout.floor = floor;
     }
     layout
+}
+
+/// A picture filmed live after `step` steps: the game as its player's screen
+/// shows it now, between its last two steps, saved if `--every` and `--from`
+/// want it.
+async fn film(
+    game: &mut Game,
+    request: &Request,
+    held: &[Button],
+    step: usize,
+    filmed: &mut usize,
+) {
+    if step < request.from {
+        return;
+    }
+    *filmed += 1;
+    if request
+        .every
+        .is_some_and(|every| every > 0 && *filmed % every == 0)
+    {
+        game.blend();
+        save(game, request, held, Some(*filmed)).await;
+        game.restore();
+    }
 }
 
 /// Draws the game as it is and saves the screen; `step` names a frame saved
@@ -714,7 +786,7 @@ fn step_path(path: &Path, step: Option<usize>) -> PathBuf {
 /// through a frame and garbles it.
 async fn warm_glyphs() {
     let characters: String = (' '..='~').collect();
-    for size in [13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 34.0] {
+    for size in hud::TEXT_SIZES {
         draw_text(&characters, 0.0, size, size, WHITE);
     }
     next_frame().await;

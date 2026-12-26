@@ -10,6 +10,7 @@
 use macroquad::prelude::*;
 use realistic_physics as rp;
 
+mod arena;
 mod bout;
 mod camera;
 #[cfg(not(target_arch = "wasm32"))]
@@ -18,10 +19,14 @@ mod controls;
 mod game;
 mod glyphs;
 mod hud;
+mod impact;
 mod opponent;
 mod pacing;
 mod pads;
 mod page;
+#[cfg(test)]
+mod readouts;
+mod style;
 #[cfg(test)]
 mod trial;
 
@@ -104,8 +109,8 @@ async fn run() {
             page::has_sandbox(),
             prompts,
         );
-        if game.outcome().is_some() {
-            layout = layout.with_choices();
+        if let Some((outcome, _)) = game.ended() {
+            layout = layout.with_choices(outcome);
         }
         if shown.as_ref() != Some(&layout) {
             page::show_buttons(&layout.buttons);
@@ -170,7 +175,7 @@ fn rumble(game: &mut Game, controls: &Controls) {
 /// has no end and no such card, and a controller no button for restarting,
 /// so while one is paused its button for the next fight starts it too.
 fn chosen(game: &Game, intents: &Intents) -> Option<Button> {
-    let over = game.outcome().is_some();
+    let over = game.ended().is_some();
     if intents.again && (over || (game.bout.free() && !game.running)) {
         Some(Button::Again)
     } else if intents.keep && over {

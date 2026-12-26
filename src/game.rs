@@ -20,14 +20,18 @@
 //! 2026-12-22). Against the dummy (`Level::Dummy`) it is so from the start.
 
 use realistic_physics as rp;
+use rp::draw::Kit;
 use rp::scenarios::SCENARIO_WIDTH;
 
+use crate::arena::Arena;
 use crate::bout::{self, Bell, Bout, Outcome, Rules};
 use crate::camera::Camera;
 use crate::controls::Act;
-use crate::opponent::{Itself, Level, Opponent, Sight};
+use crate::impact::Impact;
+use crate::opponent::{Itself, Level, Opponent, Sight, LAST_PUSH_SECONDS};
 use crate::pacing::Pacing;
 use crate::page::{self, Moment};
+use crate::style::{self, Style};
 
 /// The fighter standing on the left, whom a player alone plays.
 pub const LEFT: usize = 0;
@@ -84,10 +88,17 @@ pub fn version_label() -> String {
 /// A fight and everything that drives it.
 pub struct Game {
     pub world: rp::World,
-    /// The skin's silhouette edge, which the fighters are drawn with.
+    /// The skin's silhouette edge, which the fighters are drawn with, and
+    /// how they look; and whether the right one wears red for a second player
+    /// rather than what the opponent does (`dress`).
     pub rim: rp::draw::SkinRim,
+    friends_kit: bool,
     /// How much of the ring the screen shows, following the fighters.
     pub camera: Camera,
+    /// The slow motion of a hard hit (`impact.rs`).
+    pub impact: Impact,
+    /// The ring and the crowd round the fight (`arena.rs`).
+    pub arena: Arena,
     /// Where everything was before the last step, and where it really is
     /// while a frame draws it between the two.
     earlier: rp::MotionSnapshot,
@@ -114,6 +125,12 @@ pub struct Game {
     names: [Option<String>; 2],
     /// What the next fight's opponent's decisions follow from.
     seed: u64,
+    /// What the order the opponents come in follows from, and how many fights
+    /// there were before this one (`style::drawn`); none for a fight against
+    /// one chosen by name, who then comes again.
+    drawn: Option<(u64, u64)>,
+    /// Seconds of the fight so far.
+    pub elapsed: f64,
     /// The rounds, the clean punches, and how the fight ended.
     pub bout: Bout,
     /// Where each fighter stood as the fight began, across the world: its
@@ -136,20 +153,40 @@ impl Game {
             reuse_soft_work: true,
             ..rp::Materials::default()
         };
-        Game::with(seed, level, Rules::default(), materials)
+        let who = style::drawn(seed, 0);
+        let mut game = Game::against(who, seed, level, Rules::default(), materials);
+        game.drawn = Some((seed, 0));
+        game
     }
 
-    /// A fight of `rules` on the engine's settings `materials`: for tests
-    /// and films with short rounds, and tests that lower the knockout limit
-    /// as the engine's own tests do.
+    /// A fight of `rules` on the engine's settings `materials` against the
+    /// plain opponent: for the tests and the trial's tables, which judge the
+    /// levels and the engine alike from one version to the next.
+    #[cfg(test)]
     pub fn with(seed: u64, level: Level, rules: Rules, materials: rp::Materials) -> Game {
+        Game::against(style::PLAIN, seed, level, rules, materials)
+    }
+
+    /// A fight against `who`, of `rules` on the engine's settings `materials`:
+    /// for films and tests with short rounds, and tests that lower the
+    /// knockout limit as the engine's own tests do.
+    pub fn against(
+        who: Style,
+        seed: u64,
+        level: Level,
+        rules: Rules,
+        materials: rp::Materials,
+    ) -> Game {
         let world = new_fighters(materials.clone());
         let mut earlier = rp::MotionSnapshot::default();
         world.capture_motion(&mut earlier);
         let corners = [LEFT, RIGHT].map(|fighter| world.fighter_stands(fighter).unwrap_or(0.0));
         let mut game = Game {
-            rim: rp::draw::SkinRim::of(&world),
+            rim: rp::draw::SkinRim::wearing(&world, &[Kit::LEFT, who.kit]),
+            friends_kit: false,
             camera: Camera::default(),
+            impact: Impact::default(),
+            arena: Arena::default(),
             world,
             earlier,
             actual: rp::MotionSnapshot::default(),
@@ -159,10 +196,12 @@ impl Game {
             acts: [[false; 4]; 2],
             walking: [None; 2],
             feels: Vec::new(),
-            opponent: Opponent::new(level, seed),
+            opponent: Opponent::new(level, who, seed),
             second_player: None,
             names: [None, None],
             seed,
+            drawn: None,
+            elapsed: 0.0,
             bout: Bout::new(rules),
             corners,
             materials,
@@ -179,27 +218,41 @@ impl Game {
         self.bout.outcome()
     }
 
+    /// The fight's end as the screen tells it: once the fall that ended it has
+    /// been seen, if one did (`impact.rs`).
+    pub fn ended(&self) -> Option<(Outcome, f64)> {
+        self.outcome().filter(|_| !self.impact.slowed())
+    }
+
     /// The computer opponent's level.
     pub fn level(&self) -> Level {
         self.opponent.level()
     }
 
-    /// The fight afresh: unhurt fighters where they first stood, the first
-    /// round to come, against an opponent of `level`. A second player
+    /// Who the computer opponent is.
+    pub fn who(&self) -> Style {
+        self.opponent.who()
+    }
+
+    /// The next fight: unhurt fighters where they first stood, the first
+    /// round to come, against the next opponent, at `level`. A second player
     /// playing keeps playing, and phone players keep their names.
     pub fn restart_at(&mut self, level: Level) {
         let second_player = self.second_player;
         let names = std::mem::take(&mut self.names);
         let muted = self.muted;
         let (rules, materials) = (self.bout.rules, self.materials.clone());
-        *self = Game::with(self.seed.wrapping_add(1), level, rules, materials);
+        let drawn = self.drawn.map(|(visit, fight)| (visit, fight + 1));
+        let who = drawn.map_or(self.who(), |(visit, fight)| style::drawn(visit, fight));
+        *self = Game::against(who, self.seed.wrapping_add(1), level, rules, materials);
+        self.drawn = drawn;
         self.second_player = second_player;
         self.names = names;
         self.muted = muted;
         page::tell(Moment::Restart);
     }
 
-    /// The fight afresh against an opponent of the same level.
+    /// The next fight at the same level.
     pub fn restart(&mut self) {
         self.restart_at(self.level());
     }
@@ -354,15 +407,72 @@ impl Game {
     /// each at the engine's fixed step, `hear` hearing each, and returns how
     /// many it ran (`pacing.rs`).
     pub fn advance(&mut self, frame_dt: f64, mut hear: impl FnMut(&rp::World)) -> u32 {
-        if !self.running {
-            return 0;
-        }
-        let steps = self.pacing.steps(frame_dt, self.world.materials().fixed_dt);
+        let steps = self.steps_due(frame_dt);
         for _ in 0..steps {
             self.step();
             hear(&self.world);
         }
         steps
+    }
+
+    /// How many steps a frame `frame_dt` seconds long brings, fewer in the
+    /// slow motion of a hard hit (`impact.rs`), whose push the camera makes in
+    /// the player's own time. `advance` runs them; a capture that films the
+    /// game as its player sees it runs them itself.
+    pub fn steps_due(&mut self, frame_dt: f64) -> u32 {
+        self.dress();
+        if !self.running {
+            return 0;
+        }
+        let speed = self.impact.pass(frame_dt);
+        self.arena.pass(frame_dt, self.impact.showing());
+        let (push, on) = self.impact.push();
+        self.camera.push = push;
+        if let Some(place) = self.struck_place(on) {
+            self.camera.on = place;
+        }
+        self.pacing
+            .steps(frame_dt, speed, self.world.materials().fixed_dt)
+    }
+
+    /// Has the right fighter look like the computer opponent, or like the red
+    /// one of old while a second player plays him, whose buttons on a phone
+    /// are red.
+    fn dress(&mut self) {
+        let friend = self.second_player_plays();
+        if friend != self.friends_kit {
+            self.friends_kit = friend;
+            let right = self.right_kit();
+            self.rim = rp::draw::SkinRim::wearing(&self.world, &[Kit::LEFT, right]);
+        }
+    }
+
+    /// How the right fighter looks now.
+    pub fn right_kit(&self) -> Kit {
+        if self.friends_kit {
+            Kit::RIGHT
+        } else {
+            self.who().kit
+        }
+    }
+
+    /// The place the camera pushes in on for a hit on `fighter`'s head: the
+    /// head, and a little toward the one who struck it, so that both show.
+    fn struck_place(&self, fighter: usize) -> Option<rp::Vec2> {
+        let head = |fighter: usize| {
+            let skull = self.world.bones().iter().find(|bone| {
+                bone.part == rp::BonePart::Skull && bone.body as usize == fighter && !bone.splinter
+            })?;
+            Some(rp::Vec2 {
+                x: 0.5 * (skull.a.x + skull.b.x),
+                y: 0.5 * (skull.a.y + skull.b.y),
+            })
+        };
+        let (struck, other) = (head(fighter)?, head(1 - fighter)?);
+        Some(rp::Vec2 {
+            x: struck.x + 0.35 * (other.x - struck.x),
+            y: struck.y + 0.2 * (other.y - struck.y),
+        })
     }
 
     /// Tells the frames' pacing how long this frame's work took, its steps
@@ -386,7 +496,20 @@ impl Game {
                 .any(|punch| punch.on == RIGHT && bout::clean(punch.struck)),
             their_tiredness: self.tiredness(LEFT),
             tireless: self.bout.free(),
+            losing_late: self.losing_late(),
         }
+    }
+
+    /// Whether the last round is running out with the right fighter behind on
+    /// clean punches.
+    fn losing_late(&self) -> bool {
+        let [player, opponent] = self.bout.clean();
+        self.bout.stage() == bout::Stage::Round(self.bout.rules.rounds)
+            && self
+                .bout
+                .seconds_left()
+                .is_some_and(|left| left < LAST_PUSH_SECONDS)
+            && player > opponent
     }
 
     /// How much of `fighter`'s arms' strength it has lost to tiring, from 0
@@ -472,6 +595,7 @@ impl Game {
                     doing: self.world.fighter_doing(RIGHT).unwrap_or_default(),
                     room_behind: self.room_behind(RIGHT),
                     tiredness: self.tiredness(RIGHT),
+                    hurt: self.world.rocked(RIGHT).0 + self.bout.knockdowns()[RIGHT],
                 };
                 if let Some(act) = self.opponent.tick(dt, self.sight(), me) {
                     self.acts[RIGHT][act.index()] = true;
@@ -533,7 +657,9 @@ impl Game {
         self.world.capture_motion(&mut self.earlier);
         self.world.step(dt, &input, SCENARIO_WIDTH);
         self.rim.refresh(&self.world);
+        self.elapsed += dt;
         self.camera.follow(&self.world, dt);
+        self.impact.watch(&self.world);
         let down = [LEFT, RIGHT].map(|fighter| self.world.fighter_fallen(fighter));
         for punch in self.world.landed_punches() {
             if bout::clean(punch.struck) {

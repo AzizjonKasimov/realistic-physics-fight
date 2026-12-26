@@ -9,8 +9,10 @@
 //! player's keys are written between them. Between rounds a card gives the
 //! score, and once the fight is over a card says how it ended and who won,
 //! with a button to fight again and one to keep fighting. The fighters are
-//! drawn by the engine (`rp::draw`), as large as fits between the two rows
-//! with the room the camera leaves them (`camera.rs`).
+//! drawn by the engine (`rp::draw`), as large as the camera has them
+//! (`camera.rs`): on a wide window down to its lower edge, between their
+//! buttons at its two sides, and on a phone held upright, whose buttons fill
+//! its width, above them.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -20,7 +22,7 @@ use rp::draw::{with_alpha, Palette};
 use rp::scenarios::SCENARIO_WIDTH;
 
 use crate::bout::{self, Count, Outcome, Stage};
-use crate::camera::Camera;
+use crate::camera::{Camera, NEAREST};
 use crate::controls::{Act, Button};
 use crate::game::{version_label, Game, LEFT, RIGHT};
 use crate::glyphs::{self, Face, Glyph, Way};
@@ -47,6 +49,18 @@ const MOVE_HEIGHT: [f32; 2] = [106.0, 114.0];
 const BUTTON_GAP: f32 = 6.0;
 /// The least room left beside the fighters at each side of the window.
 const FIGHTER_SIDE_MARGIN: f64 = 12.0;
+/// How much of the window's width between the fighter's two groups of buttons
+/// leaves the fighters room to stand there, down at the window's lower edge.
+const OPEN_BETWEEN: f32 = 0.38;
+/// How far above that edge they stand, as a share of the window's height.
+const FLOOR_SHOWN: f32 = 0.035;
+/// How much larger the camera's push on a hard hit draws the fighters, and
+/// how far down the window it holds the struck head.
+const PUSHED: f64 = 1.75;
+/// The least the push leaves showing each side of the window's middle, in body
+/// heights.
+const PUSHED_HALF: f64 = 0.27;
+const PUSHED_DOWN: f64 = 0.40;
 /// Windows narrower than this get the buttons' short labels.
 const NARROW_WIDTH: f32 = 760.0;
 /// The room round a card's lines at its sides, and above and under them.
@@ -62,14 +76,42 @@ const CHOICE_GAP: f32 = 12.0;
 /// The ink of the words on a button filled with the accent colour.
 const ON_ACCENT: Color = Color::new(0.10, 0.07, 0.02, 1.0);
 /// Every size the HUD writes text at.
-const TEXT_SIZES: [f32; 9] = [13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 20.0, 28.0, 34.0];
+pub const TEXT_SIZES: [f32; 10] = [13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 20.0, 28.0, 34.0, 52.0];
 
-/// The two lines the fighters are drawn between in a window `height` tall:
-/// under the top row of buttons, and over the fighter's buttons.
+/// Two lines of a window `height` tall: under the top row of buttons, which
+/// the fighters' heads stay under, and over the fighter's buttons.
 fn fighters_between(height: f32, touch: bool) -> (f32, f32) {
     (
         MARGIN + CHIP_HEIGHT + MARGIN + 34.0,
         height - MARGIN - MOVE_HEIGHT[usize::from(touch)] - MARGIN,
+    )
+}
+
+/// The line the fighters stand on in a window `width` by `height`, with the
+/// fighter's `buttons` under the line `bottom`: near the window's lower edge
+/// where the buttons leave room between them, and otherwise `bottom`.
+fn floor_line(width: f32, height: f32, bottom: f32, buttons: &[(Button, Rect)]) -> f32 {
+    let (from, to) = between_buttons(width, buttons);
+    if to - from >= OPEN_BETWEEN * width {
+        height * (1.0 - FLOOR_SHOWN)
+    } else {
+        bottom
+    }
+}
+
+/// From where to where the fighter's two groups of buttons, among `buttons`,
+/// leave the middle of a window `width` wide free.
+fn between_buttons(width: f32, buttons: &[(Button, Rect)]) -> (f32, f32) {
+    let middle = width * 0.5;
+    let moves = buttons
+        .iter()
+        .filter(|(button, _)| matches!(button, Button::Act(..)))
+        .map(|(_, rect)| rect);
+    let left = moves.clone().filter(|rect| rect.right() <= middle);
+    let right = moves.filter(|rect| rect.x >= middle);
+    (
+        left.map(|rect| rect.right()).fold(0.0, f32::max),
+        right.map(|rect| rect.x).fold(width, f32::min),
     )
 }
 
@@ -87,9 +129,13 @@ pub struct Prompts {
 pub struct Layout {
     pub width: f32,
     pub height: f32,
-    /// The fighters are drawn between these two lines.
+    /// The fighters' heads stay under this line.
     pub top: f32,
+    /// The fighter's buttons lie under this line.
     pub bottom: f32,
+    /// The fighters stand on this line, or under it while the camera is near
+    /// them.
+    pub floor: f32,
     /// Each button and where it is.
     pub buttons: Vec<(Button, Rect)>,
     /// The buttons are sized for fingers and show no keys.
@@ -134,12 +180,15 @@ impl Layout {
             x -= 6.0;
         }
         let (top, bottom) = fighters_between(height, touch);
-        buttons.extend(fighter_buttons(width, bottom, touch));
+        let moves = fighter_buttons(width, bottom, touch);
+        let floor = floor_line(width, height, bottom, &moves);
+        buttons.extend(moves);
         Layout {
             width,
             height,
             top,
             bottom,
+            floor,
             buttons,
             touch,
             narrow,
@@ -153,39 +202,58 @@ impl Layout {
     #[cfg(test)]
     pub fn without_buttons(width: f32, height: f32, touch: bool) -> Layout {
         let (top, bottom) = fighters_between(height, touch);
+        let buttons = fighter_buttons(width, bottom, touch);
         Layout {
             width,
             height,
             top,
             bottom,
-            buttons: fighter_buttons(width, bottom, touch),
+            floor: floor_line(width, height, bottom, &buttons),
+            buttons,
             touch,
             narrow: width < NARROW_WIDTH,
             prompts: Prompts::default(),
         }
     }
 
-    /// The same layout with the two buttons of the card that ends a fight,
-    /// while it stands.
-    pub fn with_choices(self) -> Layout {
+    /// The same layout with the two buttons of the card that ends a fight as
+    /// `outcome`, while it stands.
+    pub fn with_choices(self, outcome: Outcome) -> Layout {
         let under = under_the_round(&self);
-        self.with_choices_under(under)
+        self.with_choices_under(under, outcome)
     }
 
     /// `with_choices` for a card that stands no higher than `under`.
-    fn with_choices_under(mut self, under: f32) -> Layout {
-        let (_, choices) = self.ending(under);
+    fn with_choices_under(mut self, under: f32, outcome: Outcome) -> Layout {
+        let (_, choices) = self.ending(under, outcome);
         self.buttons.extend(choices);
         self
     }
 
-    /// Where the card that ends a fight stands, no higher than `under`, and
-    /// its two buttons. It stands in one place however the camera follows
-    /// the fighters meanwhile: a button that moved would be missed.
-    fn ending(&self, under: f32) -> (Rect, [(Button, Rect); 2]) {
-        let wide = ENDING_WIDTH.min(self.width - 2.0 * MARGIN);
+    /// The room between the fighter's two groups of buttons, from where to
+    /// where, if the fighters stand there, down at the window's lower edge.
+    fn open_between(&self) -> Option<(f32, f32)> {
+        let between = between_buttons(self.width, &self.buttons);
+        (self.floor > self.bottom).then_some(between)
+    }
+
+    /// Where the card that ends a fight as `outcome` stands, and its two
+    /// buttons: after a decision, with both fighters on their feet, over
+    /// their legs between the fighter's buttons where there is room, clear of
+    /// their faces, and otherwise under the line `under`, clear of one lying
+    /// on the floor. It stands in one place however the camera follows the
+    /// fighters meanwhile: a button that moved would be missed.
+    fn ending(&self, under: f32, outcome: Outcome) -> (Rect, [(Button, Rect); 2]) {
         let tall = 2.0 * CARD_PAD.y + lines_tall(&ENDING_TEXT) + CHOICE_GAP + CHOICE_HEIGHT;
-        let card = card_place(self, &Camera::default(), wide, tall, under);
+        let standing = matches!(outcome, Outcome::Decision { .. });
+        let (wide, y) = match self.open_between().filter(|_| standing) {
+            Some((from, to)) => (
+                ENDING_WIDTH.min(to - from - 2.0 * BUTTON_GAP),
+                self.height - MARGIN - tall,
+            ),
+            None => (ENDING_WIDTH.min(self.width - 2.0 * MARGIN), under),
+        };
+        let card = Rect::new((self.width - wide) * 0.5, y, wide, tall);
         let each = (wide - 2.0 * CARD_PAD.y - BUTTON_GAP) * 0.5;
         let (left, top) = (
             card.x + CARD_PAD.y,
@@ -210,31 +278,61 @@ impl Layout {
             .map(|&(button, _)| button)
     }
 
-    /// Where the scenarios' body frame is drawn: the fighters as large as
-    /// fits between the top row and the fighter's buttons, with the room
-    /// `camera` leaves them each side of the ring's middle, which is drawn
-    /// at the window's middle, standing just above the buttons.
+    /// Where the scenarios' body frame is drawn, but for the push of a hard
+    /// hit: the place across the ring `camera` looks at in the window's
+    /// middle, and the fighters as large as lets the window show as far each
+    /// side of there as `camera` asks. Where the window's height allows no
+    /// more than their whole height, they stand on its floor line; and near,
+    /// they are drawn up to `NEAREST` times as large as that, their heads
+    /// where they were and their feet below it.
     pub fn fighters_frame(&self, camera: &Camera) -> rp::BodyFrame {
-        let between =
-            rp::body_frame_between(self.width as f64, self.top as f64, self.bottom as f64);
         let world = rp::world_frame();
         let width = self.width as f64;
         let room = (width - 2.0 * FIGHTER_SIDE_MARGIN).max(1.0);
-        let across = 2.0 * camera.half * world.height;
-        let scale = (between.height / world.height).min(room / across);
+        let whole = (self.floor - self.top).max(1.0) as f64;
+        let near = 1.0 + (NEAREST - 1.0) * camera.near;
+        let height = (whole * near).min(room / (2.0 * camera.half));
+        let scale = height / world.height;
+        let looks_at = SCENARIO_WIDTH * 0.5 + camera.middle * world.height;
         rp::BodyFrame {
             origin: rp::Vec2 {
-                x: width * 0.5 + (world.origin.x - SCENARIO_WIDTH * 0.5) * scale,
-                y: self.bottom as f64 - world.height * scale,
+                x: width * 0.5 + (world.origin.x - looks_at) * scale,
+                y: (self.floor as f64 - height).max(self.top as f64),
             },
-            height: world.height * scale,
+            height,
         }
     }
 
-    /// How the world is drawn in this window, with the room `camera` leaves
-    /// the fighters.
+    /// How much larger than in the view `calm` the push on a hard hit draws
+    /// the fighters: less on a narrow window, which must still show the whole
+    /// struck head beside its middle.
+    fn pushed(&self, calm: rp::View) -> f64 {
+        let half = 0.5 * self.width as f64 / (calm.scale * rp::world_frame().height);
+        PUSHED.min((half / PUSHED_HALF).max(1.0))
+    }
+
+    /// How the world is drawn in this window as `camera` has it, pushed in on
+    /// a hard hit.
     pub fn view(&self, camera: &Camera) -> rp::View {
-        rp::View::fitting(rp::world_frame(), self.fighters_frame(camera))
+        let calm = rp::View::fitting(rp::world_frame(), self.fighters_frame(camera));
+        if camera.push <= 0.0 {
+            return calm;
+        }
+        // The struck head moves toward the window's middle as the fighters
+        // grow round it.
+        let scale = calm.scale * self.pushed(calm).powf(camera.push);
+        let from = calm.to_screen(camera.on);
+        let to = rp::Vec2 {
+            x: self.width as f64 * 0.5,
+            y: self.height as f64 * PUSHED_DOWN,
+        };
+        rp::View {
+            scale,
+            offset: rp::Vec2 {
+                x: from.x + (to.x - from.x) * camera.push - camera.on.x * scale,
+                y: from.y + (to.y - from.y) * camera.push - camera.on.y * scale,
+            },
+        }
     }
 }
 
@@ -336,7 +434,8 @@ pub fn draw_parts(game: &Game, layout: &Layout, held: &[Button], parts: Parts) {
     cache_letters();
     let palette = Palette::default();
     let view = layout.view(&game.camera);
-    let floor_y = rp::draw::ground_on_screen(&game.world, view, layout.height);
+    // While the camera is near, the floor lies under the window's edge.
+    let floor_y = rp::draw::ground_on_screen(&game.world, view, f32::INFINITY);
     let world_floor_y = view
         .to_world(rp::Vec2 {
             x: 0.0,
@@ -357,18 +456,22 @@ pub fn draw_parts(game: &Game, layout: &Layout, held: &[Button], parts: Parts) {
         tool_blood: 0.0,
         pressing: false,
     };
-    rp::draw::draw_background(&scene);
+    let window = (layout.width, layout.height);
+    game.arena.draw(&game.world, view, &game.camera, window);
     set_camera(&rp::draw::WorldCamera::of(view));
     rp::draw::draw_body_layers(&scene);
     rp::draw::draw_effects(&scene);
     set_default_camera();
     // A card between rounds, during a count, or at the end stands where the
-    // tags are.
+    // tags are. A fighter going down is seen to the floor first, in slow
+    // motion, before any card.
+    let slowed = game.impact.slowed();
+    let count = game.bout.count().filter(|_| !slowed);
+    let outcome = game.ended();
     let carded = parts.cards
-        && (matches!(game.bout.stage(), Stage::Break(_))
-            || game.bout.count().is_some()
-            || game.outcome().is_some());
-    if parts.tags && !carded {
+        && (matches!(game.bout.stage(), Stage::Break(_)) || count.is_some() || outcome.is_some());
+    // Nor do the tags stand in a close-up's way.
+    if parts.tags && !carded && game.camera.push < 0.2 {
         draw_tags(game, view, &palette);
     }
     if parts.title {
@@ -388,7 +491,10 @@ pub fn draw_parts(game: &Game, layout: &Layout, held: &[Button], parts: Parts) {
             draw_button(game, layout, button, rect, held.contains(&button), &palette);
         }
     }
-    if !layout.touch && parts.buttons {
+    // A friend reads their keys while the fight stands still: the rest of the
+    // time the fighters' legs are where they are written, and the page's own
+    // card lists them too.
+    if !layout.touch && parts.buttons && !game.running {
         draw_second_players_keys(layout, &palette);
     }
     if !parts.cards {
@@ -397,10 +503,11 @@ pub fn draw_parts(game: &Game, layout: &Layout, held: &[Button], parts: Parts) {
     if let Stage::Break(round) = game.bout.stage() {
         draw_break(game, layout, round, &palette);
     }
-    if let Some(count) = game.bout.count() {
+    if let Some(count) = count {
         draw_count(game, layout, count, &palette);
     }
-    if let Some((outcome, since)) = game.outcome() {
+    draw_introduction(game, layout, &palette);
+    if let Some((outcome, since)) = outcome {
         draw_ending(game, layout, outcome, since, held, &palette);
     }
     if !game.running {
@@ -408,18 +515,93 @@ pub fn draw_parts(game: &Game, layout: &Layout, held: &[Button], parts: Parts) {
     }
 }
 
+/// How long the opponent's introduction stands as a fight begins, and how long
+/// it takes to come and go, in seconds.
+const INTRODUCED_SECONDS: f64 = 3.2;
+const INTRODUCED_FADE: f64 = 0.35;
+
+/// Who the player is about to fight and what is said of him, across the
+/// window as the fight begins. Nobody to introduce where a friend or a phone
+/// plays him, nor for the dummy.
+fn draw_introduction(game: &Game, layout: &Layout, palette: &Palette) {
+    let who = game.who();
+    let now = game.elapsed;
+    if now >= INTRODUCED_SECONDS
+        || who.says.is_empty()
+        || game.level() == Level::Dummy
+        || game.second_player_plays()
+    {
+        return;
+    }
+    let shown = (now / INTRODUCED_FADE).min((INTRODUCED_SECONDS - now) / INTRODUCED_FADE);
+    let shown = shown.clamp(0.0, 1.0) as f32;
+    let (name_size, says_size) = if layout.narrow {
+        (34.0, 15.0)
+    } else {
+        (52.0, 20.0)
+    };
+    let tall = name_size + says_size + 34.0;
+    // Under the round's chip on a phone held upright, where there is room over
+    // the fighters' heads, and otherwise between the fighter's buttons, over
+    // his and the other's feet.
+    let above = layout.fighters_frame(&Camera::whole_ring()).origin.y as f32 - layout.top;
+    let y = if above >= tall {
+        under_the_round(layout) + 14.0
+    } else {
+        layout.height - tall - MARGIN
+    };
+    let back = with_alpha(palette.hud_back, 0.82 * shown);
+    let clear = with_alpha(palette.hud_back, 0.0);
+    // A band that fades out toward the window's sides.
+    let middle = layout.width * 0.5;
+    let wide = (layout.width * 0.5).min(420.0);
+    for (from, to) in [(middle - wide, middle), (middle + wide, middle)] {
+        crate::arena::draw_fading([vec2(from, y), vec2(to, y)], tall, [clear, back]);
+    }
+    let colour = colour_of(game, RIGHT);
+    let mut baseline = y + 12.0 + name_size * 0.8;
+    for (text, size, ink) in [
+        (who.name, name_size, colour),
+        (who.says, says_size, palette.hud_text),
+    ] {
+        let wide = measure_text(text, None, size as u16, 1.0).width;
+        draw_text(
+            text,
+            middle - wide * 0.5,
+            baseline,
+            size,
+            with_alpha(ink, shown * ink.a),
+        );
+        baseline += says_size + 14.0;
+    }
+}
+
+/// The colour `fighter` has on the screen: a light shade of his clothes'.
+fn colour_of(game: &Game, fighter: usize) -> Color {
+    if fighter == LEFT {
+        return FIGHTERS[LEFT];
+    }
+    let [_, (r, g, b)] = game.right_kit().cloth;
+    with_alpha(
+        rp::draw::mix(Color::from_rgba(r, g, b, 255), WHITE, 0.16),
+        0.96,
+    )
+}
+
 /// How long the card that ends a fight takes to show, in seconds.
 const ENDING_FADE_SECONDS: f64 = 0.25;
 
 /// Who plays the right fighter, as the screen names it: a phone's player by
 /// the name typed on the phone.
-fn right_fighter(game: &Game) -> String {
+fn right_fighter(game: &Game) -> &str {
     if let Some(name) = game.phone_name(RIGHT) {
-        name.to_string()
+        name
     } else if game.second_player_plays() {
-        "PLAYER 2".to_string()
+        "PLAYER 2"
+    } else if game.level() == Level::Dummy {
+        "DUMMY"
     } else {
-        "THE OPPONENT".to_string()
+        game.who().name
     }
 }
 
@@ -472,7 +654,7 @@ fn draw_ending(
         (result.as_str(), result_size, palette.hud_text),
         (detail.as_str(), detail_size, palette.hud_text),
     ];
-    let (card, choices) = layout.ending(under_the_round(layout));
+    let (card, choices) = layout.ending(under_the_round(layout), outcome);
     draw_card_at(card, &lines, shown, 0.92, palette);
     for (button, rect) in choices {
         let pressed = held.contains(&button);
@@ -567,7 +749,7 @@ fn draw_count(game: &Game, layout: &Layout, count: Count, palette: &Palette) {
         (who.as_str(), 18.0, palette.hud_text),
         (which.as_str(), 15.0, palette.hud_muted),
     ];
-    draw_card(game, layout, &lines, palette);
+    draw_card(layout, &lines, false, palette);
 }
 
 /// The card between two rounds: the round that ended, each fighter's clean
@@ -575,13 +757,7 @@ fn draw_count(game: &Game, layout: &Layout, count: Count, palette: &Palette) {
 fn draw_break(game: &Game, layout: &Layout, round: u32, palette: &Palette) {
     let [yours, theirs] = game.bout.clean_in(round);
     let you = game.phone_name(LEFT).unwrap_or("YOU");
-    let opponent = if let Some(name) = game.phone_name(RIGHT) {
-        name
-    } else if game.second_player_plays() {
-        "PLAYER 2"
-    } else {
-        "OPPONENT"
-    };
+    let opponent = right_fighter(game);
     let title = format!("END OF ROUND {round}");
     let score = format!("{you} {yours} - {theirs} {opponent}, clean punches");
     let next = format!(
@@ -594,7 +770,7 @@ fn draw_break(game: &Game, layout: &Layout, round: u32, palette: &Palette) {
         (score.as_str(), 16.0, palette.hud_text),
         (next.as_str(), 15.0, palette.hud_muted),
     ];
-    draw_card(game, layout, &lines, palette);
+    draw_card(layout, &lines, true, palette);
 }
 
 /// The room over a card's line: wider under the title than between the lines
@@ -620,35 +796,26 @@ fn under_the_round(layout: &Layout) -> f32 {
     chip.y + chip.h + 6.0
 }
 
-/// Where a card `wide` by `tall` stands: in the room above the fighters where
-/// there is room for it, as on a phone held upright, and otherwise under the
-/// line `under`, over the top of the fight, clear of a fighter lying on the
-/// floor.
-fn card_place(layout: &Layout, camera: &Camera, wide: f32, tall: f32, under: f32) -> Rect {
-    let above = layout.fighters_frame(camera).origin.y as f32 - layout.top;
-    let y = if above >= tall + 2.0 * MARGIN {
-        layout.top + (above - tall) * 0.5
-    } else {
-        under
-    };
-    Rect::new((layout.width - wide) * 0.5, y, wide, tall)
-}
-
 /// A card of `lines`, each a text, its size, and its colour, as large as they
-/// need.
-fn draw_card(game: &Game, layout: &Layout, lines: &[(&str, f32, Color)], palette: &Palette) {
+/// need, while both fighters are `standing` or one is down.
+fn draw_card(layout: &Layout, lines: &[(&str, f32, Color)], standing: bool, palette: &Palette) {
     let widest = lines
         .iter()
         .map(|&(text, size, _)| measure_text(text, None, size as u16, 1.0).width)
         .fold(0.0, f32::max);
     let sizes: Vec<f32> = lines.iter().map(|&(_, size, _)| size).collect();
-    let place = card_place(
-        layout,
-        &game.camera,
-        widest + 2.0 * CARD_PAD.x,
-        lines_tall(&sizes) + 2.0 * CARD_PAD.y,
-        under_the_round(layout),
-    );
+    let wide = widest + 2.0 * CARD_PAD.x;
+    let tall = lines_tall(&sizes) + 2.0 * CARD_PAD.y;
+    // With both fighters on their feet, over their legs where the window has
+    // room there. Otherwise under the round's chip, over the top of the fight:
+    // clear of a fighter lying on the floor, and on a phone held upright of
+    // both their heads.
+    let y = if standing && layout.open_between().is_some() {
+        layout.height - MARGIN - tall
+    } else {
+        under_the_round(layout)
+    };
+    let place = Rect::new((layout.width - wide) * 0.5, y, wide, tall);
     draw_card_at(place, lines, 1.0, 0.85, palette);
 }
 
@@ -852,7 +1019,7 @@ fn draw_round(game: &Game, layout: &Layout, palette: &Palette) {
         chip.x + chip.w - pad - measure(&theirs, COUNT_TEXT),
         baseline(COUNT_TEXT),
         COUNT_TEXT,
-        FIGHTERS[RIGHT],
+        colour_of(game, RIGHT),
     );
 }
 
@@ -879,13 +1046,11 @@ const STAMINA_GAP: f32 = 3.0;
 /// Who plays `fighter`, as its tag names it: a phone's player by the name
 /// typed on the phone.
 fn tag_name(game: &Game, fighter: usize) -> &str {
-    let text = match fighter {
-        LEFT => "YOU",
-        _ if game.second_player_plays() => "PLAYER 2",
-        _ if game.level() == Level::Dummy => "DUMMY",
-        _ => "OPPONENT",
-    };
-    game.phone_name(fighter).unwrap_or(text)
+    if fighter == LEFT {
+        game.phone_name(LEFT).unwrap_or("YOU")
+    } else {
+        right_fighter(game)
+    }
 }
 
 /// A tag over each fighter's head: who plays it, and under it a bar of how
@@ -916,7 +1081,7 @@ fn draw_tags(game: &Game, view: rp::View, palette: &Palette) {
             .map_or(1.0, |stamina| stamina.both()) as f32;
         tags.push(Tag {
             text: tag_name(game, fighter).to_string(),
-            accent: FIGHTERS[fighter],
+            accent: colour_of(game, fighter),
             x: at.x as f32 - w * 0.5,
             y: at.y as f32 - TAG_HEIGHT - STAMINA_GAP - STAMINA_HEIGHT - 10.0,
             w,
@@ -1312,6 +1477,16 @@ mod tests {
     use super::*;
     use crate::camera::{LEAST_HALF, MOST_HALF};
 
+    /// A camera at the ring's middle that shows `half` each side of it, as
+    /// `near` as that.
+    fn camera(half: f64, near: f64) -> Camera {
+        Camera {
+            half,
+            near,
+            ..Camera::default()
+        }
+    }
+
     const WINDOWS: [(f32, f32, bool); 4] = [
         (1280.0, 720.0, false),
         (800.0, 600.0, false),
@@ -1376,15 +1551,36 @@ mod tests {
     /// card, on the screen and clear of every other button at every size, so
     /// that a finger on one presses nothing else, large enough for one; and
     /// the card stands clear of the round's chip, in the top row or in a row
-    /// of its own under it.
+    /// of its own under it. After a decision it leaves the fighters' faces
+    /// free, as near as the camera comes: under them on a wide window, over
+    /// them on a phone held upright.
     #[test]
     fn the_ending_cards_two_buttons_are_easy_to_press() {
         let chip_rows = [1.0, 2.0].map(|rows| MARGIN + rows * (CHIP_HEIGHT + 6.0));
+        let endings = [
+            Outcome::Decision { winner: None },
+            Outcome::KnockedOut {
+                down: LEFT,
+                round: 1,
+            },
+        ];
         for (width, height, touch) in WINDOWS.into_iter().chain([(320.0, 568.0, true)]) {
-            for under in chip_rows {
-                let layout =
-                    Layout::without_buttons(width, height, touch).with_choices_under(under);
-                let (card, choices) = layout.ending(under);
+            let rows = chip_rows
+                .into_iter()
+                .flat_map(|under| endings.map(|outcome| (under, outcome)));
+            for (under, outcome) in rows {
+                let layout = Layout::without_buttons(width, height, touch)
+                    .with_choices_under(under, outcome);
+                let (card, choices) = layout.ending(under, outcome);
+                if outcome == endings[0] && layout.open_between().is_some() {
+                    // The faces end about a fifth of the way down a fighter.
+                    let near = layout.fighters_frame(&camera(LEAST_HALF, 1.0));
+                    let chins = near.origin.y + 0.2 * near.height;
+                    assert!(
+                        card.y as f64 > chins,
+                        "{width}x{height}: {card:?} hides a face"
+                    );
+                }
                 assert!(card.x >= 0.0 && card.right() <= width && card.y >= under);
                 assert!(card.bottom() <= height);
                 for (button, rect) in choices {
@@ -1406,28 +1602,71 @@ mod tests {
         }
     }
 
-    /// The fighters stand on the line above their buttons, the ring's
-    /// middle at the window's middle, with all the room the camera asks
-    /// for on the screen, at every size.
+    /// The place the camera looks at is drawn at the window's middle, with all
+    /// the room it asks for each side of there on the screen, and the
+    /// fighters' heads under the top row, at every size. Drawn back, the
+    /// camera shows them from head to foot, standing on the floor's line.
     #[test]
-    fn the_ring_is_drawn_in_the_middle_with_the_cameras_room() {
+    fn the_camera_gets_the_room_it_asks_for() {
         let world = rp::world_frame();
         for (width, height, touch) in WINDOWS {
             let layout = Layout::without_buttons(width, height, touch);
-            for half in [LEAST_HALF, MOST_HALF] {
-                let camera = Camera { half };
-                let frame = layout.fighters_frame(&camera);
-                assert!((frame.origin.y + frame.height - layout.bottom as f64).abs() < 1.0e-9);
-                assert!(frame.height <= (layout.bottom - layout.top) as f64 + 1.0e-9);
-                let view = layout.view(&camera);
-                let at = |x: f64| view.to_screen(rp::Vec2 { x, y: 0.0 }).x;
-                let middle = SCENARIO_WIDTH * 0.5;
-                assert!((at(middle) - width as f64 * 0.5).abs() < 1.0e-6);
-                assert!(at(middle - half * world.height) >= FIGHTER_SIDE_MARGIN - 1.0e-6);
-                assert!(
-                    at(middle + half * world.height) <= width as f64 - FIGHTER_SIDE_MARGIN + 1.0e-6
-                );
+            assert!(layout.floor >= layout.bottom && layout.floor < height);
+            for middle in [-0.5, 0.0, 0.3] {
+                for (half, near) in [(LEAST_HALF, 0.0), (LEAST_HALF, 1.0), (MOST_HALF, 0.0)] {
+                    let camera = Camera {
+                        middle,
+                        ..camera(half, near)
+                    };
+                    let frame = layout.fighters_frame(&camera);
+                    assert!(frame.origin.y >= layout.top as f64 - 1.0e-9);
+                    if near == 0.0 {
+                        let feet = frame.origin.y + frame.height;
+                        assert!((feet - layout.floor as f64).abs() < 1.0e-9);
+                    }
+                    let view = layout.view(&camera);
+                    let at = |across: f64| {
+                        let x = SCENARIO_WIDTH * 0.5 + across * world.height;
+                        view.to_screen(rp::Vec2 { x, y: 0.0 }).x
+                    };
+                    let edge = FIGHTER_SIDE_MARGIN - 1.0e-6;
+                    assert!((at(middle) - width as f64 * 0.5).abs() < 1.0e-6);
+                    assert!(at(middle - half) >= edge);
+                    assert!(at(middle + half) <= width as f64 - edge);
+                }
             }
+        }
+    }
+
+    /// Pushed in on a hard hit, the camera holds the struck head in the
+    /// window's middle, and draws the fight larger the farther it has pushed;
+    /// where it has not, the view is the calm one.
+    #[test]
+    fn the_push_holds_the_struck_head_in_the_middle() {
+        let on = rp::Vec2 { x: 700.0, y: 120.0 };
+        for (width, height, touch) in WINDOWS {
+            let layout = Layout::without_buttons(width, height, touch);
+            let pushed = |push: f64| {
+                let camera = Camera {
+                    push,
+                    on,
+                    ..camera(0.5, 1.0)
+                };
+                layout.view(&camera)
+            };
+            let head = pushed(1.0).to_screen(on);
+            assert!((head.x - width as f64 * 0.5).abs() < 1.0e-6);
+            assert!((head.y - height as f64 * PUSHED_DOWN).abs() < 1.0e-3);
+            let scales: Vec<f64> = (0..=10).map(|k| pushed(k as f64 / 10.0).scale).collect();
+            assert!(
+                scales.windows(2).all(|pair| pair[1] > pair[0]),
+                "{scales:?}"
+            );
+            let largest = scales[10] / scales[0];
+            assert!(largest <= PUSHED + 1.0e-9 && largest > 1.2, "{largest}");
+            // The struck head stays on the screen with the room round it.
+            let half = 0.5 * width as f64 / (scales[10] * rp::world_frame().height);
+            assert!(half >= PUSHED_HALF - 1.0e-9, "{width}x{height}: {half}");
         }
     }
 
@@ -1457,14 +1696,16 @@ mod tests {
     }
 
     /// On a wide screen the fighters are as tall as fits whatever room the
-    /// camera asks for; on a phone held upright they are drawn smaller to
-    /// make it.
+    /// camera asks for, and larger as it comes near; on a phone held upright
+    /// they are drawn smaller to make the room.
     #[test]
     fn room_across_shrinks_the_fight_only_where_it_must() {
-        let (near, far) = (Camera { half: LEAST_HALF }, Camera { half: MOST_HALF });
-        let wide = Layout::without_buttons(1280.0, 720.0, false);
-        assert_eq!(wide.fighters_frame(&far), wide.fighters_frame(&near));
+        let (close, far) = (camera(LEAST_HALF, 0.0), camera(MOST_HALF, 0.0));
+        let wide = Layout::without_buttons(1920.0, 945.0, false);
+        assert_eq!(wide.fighters_frame(&far), wide.fighters_frame(&close));
+        let near = wide.fighters_frame(&camera(LEAST_HALF, 1.0)).height;
+        assert!((near / wide.fighters_frame(&close).height - NEAREST).abs() < 1.0e-9);
         let tall = Layout::without_buttons(390.0, 844.0, true);
-        assert!(tall.fighters_frame(&far).height < tall.fighters_frame(&near).height);
+        assert!(tall.fighters_frame(&far).height < tall.fighters_frame(&close).height);
     }
 }
