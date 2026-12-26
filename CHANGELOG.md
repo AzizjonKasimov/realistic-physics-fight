@@ -3,6 +3,12 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.20 (2026-12-26)
+
+- The fighters have a new skeleton. All its joints are worked out together, as in MuJoCo, the program their AI learned in, so they move here as they learned to.
+- More punches land: in test fights 85 of 100, before 74. More of them are hard enough to count, jabs most of all: 86 of 100, before 59.
+- After a punch that dazes a fighter, his legs give way more often. He goes down about 4 times in 10, as real fighters do.
+
 ## v0.19.1 (2026-12-26)
 
 - The game has a name now: Fist of Newton. Nothing in the fights changed.
