@@ -3,6 +3,13 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.22 (2026-12-26)
+
+- The fighters almost never tear their own skin and muscle any more when they punch or fall. In 128 test fights, 19 of their fibers tore where no punch had just hit, before 178.
+- When a punch slides past a head, the arm now passes beside it. Before, its skin was pushed out through the face, and the skin behind the fist tore.
+- In a fall on the head, the neck stops after about 2 cm, as far as a real one gives before it breaks. Before, it went 5 to 6 cm into the skull.
+- Punches land as often and as hard as before.
+
 ## v0.21.1 (2026-12-26)
 
 - With an iPhone as the controller, the page no longer zooms in when you tap fast.
