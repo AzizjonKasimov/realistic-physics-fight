@@ -34,17 +34,17 @@
     overflow: hidden;
   }
   /* No zoom. Android keeps the page at its size from the viewport line
-     above, but iPhone Safari ignores user-scalable=no (since iOS 10),
-     and once anything zooms the page, a double tap zooms it too (WebKit
-     turns double-tap zoom off only while a page is at its start size).
-     So no pinch zoom anywhere; panning stays, for when the keyboard
-     covers the Join button. The controller (html.playing) takes no
-     gesture at all, at its edges too: the strips beside an iPhone's
-     notch and home bar are the page's padding, and touch-action reaches
-     everything inside. */
+     above, but an iPhone ignores user-scalable=no (since iOS 10). So no
+     pinch zoom anywhere; panning stays, for when the keyboard covers the
+     Join button. The controller (html.playing) takes no gesture at all, at
+     its edges too: the strips beside an iPhone's notch and home bar are the
+     page's padding, and touch-action reaches everything inside. It does not
+     stop an iPhone from zooming at quick taps, though: "No zoom at quick
+     taps" below does. */
   html { touch-action: pan-x pan-y; }
   html.playing { touch-action: none; }
   main {
+    transform-origin: 0 0;
     height: 100%;
     display: flex;
     flex-direction: column;
@@ -70,7 +70,10 @@
     -webkit-user-select: text;
     user-select: text;
   }
+  /* No tap lands on a button itself: main takes them all ("No zoom at quick
+     taps" below). */
   .action {
+    pointer-events: none;
     font: inherit;
     font-size: 22px;
     font-weight: 700;
@@ -200,6 +203,7 @@
     const nameInput = document.getElementById("name");
     const joinButton = document.getElementById("join-button");
     const status = document.getElementById("status");
+    const main = document.querySelector("main");
     const againButton = document.getElementById("again-button");
     const keys = Array.from(document.querySelectorAll(".key"));
 
@@ -219,6 +223,7 @@
       // The controller takes no pinch, pan, or double tap anywhere (the
       // style's html.playing).
       document.documentElement.classList.toggle("playing", id === "pad");
+      fit();
     }
     function note(title, text, canRetry) {
       document.getElementById("note-title").textContent = title;
@@ -450,9 +455,64 @@
         });
       });
     });
+    // Where two thumbs tap fast, an iPhone may bring a finger's pointerup to
+    // another button, or never; its touchend always comes. So a button that no
+    // finger is left on is let go then.
+    ["touchend", "touchcancel"].forEach(function (type) {
+      document.addEventListener(type, function (event) {
+        const fingers = Array.from(event.touches);
+        keys.forEach(function (key) {
+          if (!fingers.some(function (finger) { return key.contains(finger.target); })) {
+            key.pointers.clear();
+          }
+        });
+        update();
+      }, { passive: true });
+    });
     document.addEventListener("contextmenu", function (event) { event.preventDefault(); });
 
+    // No zoom at quick taps. An iPhone, in every browser, zooms the page at
+    // two quick taps when it finds that nothing took a tap, whatever
+    // touch-action says (WebKit's WKContentViewInteraction.mm,
+    // _didNotHandleTapAsClick). It finds that when nobody called
+    // preventDefault on the tap's click, a button's too, and when the tap ends
+    // on another element than it began on: after Join the controller comes up
+    // under the finger. So main, which is always there, takes every tap, and
+    // looks itself which button was meant.
+    // No listener here may hold back a touch (one that is not passive): iOS
+    // then waits for the page's answer to each touch, and a phone that is slow
+    // to answer misses the next taps.
+    main.addEventListener("click", function (event) {
+      event.preventDefault();
+      if (meant(joinButton, event)) {
+        join();
+      } else if (meant(againButton, event)) {
+        show("join");
+        joinButton.disabled = false;
+        status.textContent = "";
+      }
+    });
+    function meant(button, event) {
+      const box = button.getBoundingClientRect();
+      return event.target === button || // from a keyboard or a screen reader
+        (event.clientX > box.left && event.clientX < box.right && event.clientY > box.top && event.clientY < box.bottom);
+    }
+    // Should something zoom the page all the same, no touch could bring it
+    // back: the controller then shrinks into the part of the page that shows.
+    function fit() {
+      const seen = window.visualViewport;
+      main.style.transform = seen && seen.scale > 1.01 && document.documentElement.classList.contains("playing")
+        ? "translate(" + seen.offsetLeft + "px, " + seen.offsetTop + "px) scale(" + 1 / seen.scale + ")" : "";
+    }
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", fit);
+      window.visualViewport.addEventListener("scroll", fit);
+    }
+
     function join() {
+      if (joinButton.disabled) { // already connecting
+        return;
+      }
       const name = nameInput.value.trim();
       try {
         localStorage.setItem("fight-pad-name", name);
@@ -471,16 +531,10 @@
       }
       connect();
     }
-    joinButton.addEventListener("click", join);
     nameInput.addEventListener("keydown", function (event) {
       if (event.key === "Enter") {
         join();
       }
-    });
-    againButton.addEventListener("click", function () {
-      show("join");
-      joinButton.disabled = false;
-      status.textContent = "";
     });
   })();
 </script>

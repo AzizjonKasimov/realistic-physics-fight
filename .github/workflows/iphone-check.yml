@@ -1,0 +1,148 @@
+# Plays the phone controller page (web/pad.html) with real touches in Safari on
+# iPhone simulators, on GitHub's Macs, and says which touches zoom the page
+# (tools/iphone/play.py). Started by hand with tools\iphone_check.ps1: only iOS
+# itself shows this, and a PC has none. Free, since the repository is public.
+#
+# The page of this branch ("now") is played beside the one of `base`
+# ("before"), on the iOS versions that GitHub's Macs have; the Intel ones are
+# slow, as an old phone is. A job fails when "now" zooms, or a button of it
+# stays pressed.
+name: iPhone check
+run-name: iPhone check of ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: The commit whose page to play beside it (none, only this branch's)
+        default: origin/main
+      joins:
+        description: Only tap the join screen fast at random, on so many pages each way, and play a slow phone (0, everything)
+        default: "0"
+
+permissions:
+  contents: read
+
+# A newer push of the branch takes the place of a check that still runs.
+concurrency:
+  group: iphone-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  phone:
+    name: iOS ${{ matrix.ios }}, ${{ matrix.device }}, ${{ matrix.on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: macos-15, ios: "18.5", device: iPhone 16 }
+          - { on: macos-26, ios: "26.5", device: iPhone 17 }
+          - { on: xcode-27, ios: "27.2", device: iPhone 17 }
+          - { on: macos-15-intel, ios: "18.5", device: iPhone 16 }
+          - { on: macos-26-intel, ios: "26.5", device: iPhone 17 }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 110
+    env:
+      # Appium's driver, which makes the touches: from npm, a fixed version.
+      DRIVER: "17.2.5"
+      BASE: ${{ inputs.base }}
+      JOINS: ${{ inputs.joins }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: The page before, and the page now
+        run: |
+          mkdir -p "$RUNNER_TEMP/before" out
+          pages="--page now=web --must-hold now"
+          if [ "$BASE" != none ]; then
+            git show "$BASE:web/pad.html" > "$RUNNER_TEMP/before/pad.html"
+            if cmp -s "$RUNNER_TEMP/before/pad.html" web/pad.html; then
+              echo "The page is the same as before."
+            else
+              pages="--page before=$RUNNER_TEMP/before $pages"
+            fi
+          fi
+          echo "PAGES=$pages" >> "$GITHUB_ENV"
+
+      - name: Start the iPhone
+        env:
+          IOS: ${{ matrix.ios }}
+          DEVICE: ${{ matrix.device }}
+        run: |
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, os, sys
+          runtime = "iOS-" + os.environ["IOS"].replace(".", "-")
+          for name, devices in json.load(sys.stdin)["devices"].items():
+              if name.endswith(runtime):
+                  print(next(it["udid"] for it in devices if it["name"] == os.environ["DEVICE"]))
+                  break
+          ')
+          if [ -z "$udid" ]; then xcrun simctl list devices available; exit 1; fi
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          echo "XCODE=$(xcodebuild -version | tr -d ' \n')" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid"
+
+      # Building it takes 5 minutes, and 15 on an Intel Mac.
+      - name: The driver, built by an earlier check
+        id: driver
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/driver/Build/Products
+          key: driver-${{ env.DRIVER }}-${{ runner.arch }}-${{ env.XCODE }}
+
+      - name: Build the driver
+        if: steps.driver.outputs.cache-hit != 'true'
+        run: |
+          cd "$RUNNER_TEMP"
+          npm pack --silent "appium-webdriveragent@$DRIVER"
+          tar -xzf "appium-webdriveragent-$DRIVER.tgz"
+          xcodebuild build-for-testing -quiet -project package/WebDriverAgent.xcodeproj \
+            -scheme WebDriverAgentRunner -destination "id=$UDID" -derivedDataPath driver \
+            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO GCC_TREAT_WARNINGS_AS_ERRORS=0
+          ls driver/Build/Products
+
+      - name: Keep it for the next check
+        if: steps.driver.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/driver/Build/Products
+          key: driver-${{ env.DRIVER }}-${{ runner.arch }}-${{ env.XCODE }}
+
+      - name: Play the page
+        run: |
+          xcrun simctl bootstatus "$UDID" -b | tail -2
+          start_driver() {
+            nohup xcodebuild test-without-building -xctestrun "$(ls "$RUNNER_TEMP"/driver/Build/Products/*.xctestrun | head -1)" \
+              -destination "id=$UDID" >> out/driver.log 2>&1 &
+            driver=$!
+            starts=$((starts + 1))
+          }
+          starts=0
+          start_driver
+          # As long as it is still starting, for 25 minutes at most: on an
+          # Intel Mac xcodebuild alone once took 4 minutes to begin. When it
+          # gives up, as it did there once ("Timed out while loading
+          # Accessibility"), it starts again, three times at most.
+          for try in $(seq 750); do
+            if curl -s -m 3 http://127.0.0.1:8100/status | grep -q '"ready"'; then break; fi
+            if ! kill -0 $driver 2> /dev/null; then
+              if [ $starts -ge 3 ]; then break; fi
+              start_driver
+            fi
+            sleep 2
+          done
+          curl -s -m 5 http://127.0.0.1:8100/status || { tail -40 out/driver.log; exit 1; }
+          # What iOS itself says of the gestures it takes in the page.
+          xcrun simctl spawn "$UDID" log stream --style compact --level debug \
+            --predicate 'subsystem == "com.apple.WebKit" AND category == "ViewGestures"' > out/gestures.log 2>&1 &
+          python3 -u tools/iphone/play.py --udid "$UDID" $PAGES --joins "$JOINS" --out out
+
+      - name: Hand over what came of it
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: iOS-${{ matrix.ios }}-${{ matrix.on }}
+          path: out
+          retention-days: 14
