@@ -5,7 +5,7 @@ This game's code is licensed under the PolyForm Strict License 1.0.0
 game for personal and other noncommercial purposes, but not change it, share
 copies of it, or use it commercially.
 
-The game is built on the Realistic Physics engine
+The game is built on the Human Physics engine
 (https://github.com/AzizjonKasimov/realistic-human-body-deformation-physics),
 which is under its own licenses, given in that repository: the PolyForm
 Noncommercial License 1.0.0 or the PolyForm Small Business License 1.0.0.
