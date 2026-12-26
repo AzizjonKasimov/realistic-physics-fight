@@ -163,6 +163,11 @@ if ($PageOnly) {
         }
     }
 }
+# The license of MuJoCo, from whose source the engine's code that moves the
+# fighters' skeletons is rebuilt: it asks to go wherever that code goes, the
+# built game included. The page's About part links to it.
+$license = Join-Path (Split-Path -Parent $engine.manifest_path) "LICENSES/MuJoCo-Apache-2.0.txt"
+Copy-Item -LiteralPath $license -Destination $siteDir
 # The page's own script that drives a DualSense directly, for its rumble.
 Copy-Item -LiteralPath (Join-Path $repoRoot "web/dualsense.js") -Destination $siteDir
 # Phones as controllers: the page's side (phones.js), PeerJS, which connects

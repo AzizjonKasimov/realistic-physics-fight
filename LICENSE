@@ -10,6 +10,11 @@ The game is built on the Realistic Physics engine
 which is under its own licenses, given in that repository: the PolyForm
 Noncommercial License 1.0.0 or the PolyForm Small Business License 1.0.0.
 
+The part of the engine that moves the fighters' skeletons is rebuilt and
+changed from MuJoCo's source (https://mujoco.org), Copyright DeepMind
+Technologies Limited, under the Apache License 2.0. Its text is in the
+engine's repository (LICENSES/MuJoCo-Apache-2.0.txt) and beside the page.
+
 Two files of the Fight page are other people's work, under the MIT License:
 web/peerjs.min.js, PeerJS 1.5.5 (LICENSES/PeerJS-MIT.txt), which connects
 phones to the page, and web/qrcode.js, qrcode-generator 2.0.4
