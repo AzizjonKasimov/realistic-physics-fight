@@ -804,7 +804,9 @@ mod tests {
     }
 
     /// A player who walks in and throws crosses wins a short bout on clean
-    /// punches against one who stands.
+    /// punches against one who stands. The bell waits for a count, so the bout
+    /// may last a count longer than its round: it ended with one under way, and
+    /// no winner yet, on some bodies (2026-12-26).
     #[test]
     fn a_fight_can_be_won() {
         let mut game = between_two(
@@ -816,7 +818,7 @@ mod tests {
             rp::Materials::default(),
         );
         walk_in(&mut game);
-        for _ in 0..15 * 60 {
+        for _ in 0..((15.0 + bout::COUNT_OUT) * 60.0) as usize {
             if game.outcome().is_some() {
                 break;
             }
@@ -840,9 +842,10 @@ mod tests {
         };
         assert!(
             won,
-            "the player did not win: {:?}, clean punches {:?}",
+            "the player did not win: {:?}, clean punches {:?}, the count {:?}",
             game.outcome(),
-            game.bout.clean()
+            game.bout.clean(),
+            game.bout.count()
         );
     }
 

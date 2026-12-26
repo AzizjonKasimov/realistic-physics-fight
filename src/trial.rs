@@ -1419,7 +1419,8 @@ mod tests {
     /// punch is asked for, and none begins but one asked for just before the
     /// bell, and the fighters walk back to their corners, out of each other's
     /// reach; the second round begins; and the last bell gives a decision on
-    /// clean punches.
+    /// clean punches. Each round's bell waits for a count, so the bout may last
+    /// two counts longer than its clock.
     #[test]
     fn rounds_end_and_the_fighters_go_back_to_their_corners() {
         let rules = Rules {
@@ -1434,7 +1435,10 @@ mod tests {
         // How many steps the rest has gone on.
         let mut rested = 0;
         let mut was_punching = [false; 2];
-        for _ in 0..(18.0 / dt) as usize {
+        let on_the_clock = 2.0 * rules.round_seconds + rules.break_seconds;
+        let mut lasted = 0.0;
+        while game.outcome().is_none() && lasted < on_the_clock + 2.0 * bout::COUNT_OUT + 2.0 {
+            lasted += dt;
             script.play(&mut game, dt);
             let moves = game.step();
             let stage = game.bout.stage();
@@ -1476,10 +1480,15 @@ mod tests {
             apart > REACH,
             "the second round began with the fighters {apart:.2} body heights apart"
         );
+        println!(
+            "over after {lasted:.1} s, {on_the_clock} on the clock, down {:?} times",
+            game.bout.knockdowns()
+        );
         assert!(
             matches!(game.outcome(), Some((Outcome::Decision { .. }, _))),
-            "{:?}",
-            game.outcome()
+            "{:?}, the count {:?}",
+            game.outcome(),
+            game.bout.count()
         );
     }
 
