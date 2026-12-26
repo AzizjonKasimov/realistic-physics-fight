@@ -1302,12 +1302,16 @@ mod tests {
     /// it lands more clean punches (one bout says little of a level: the user's
     /// word, 2026-12-01). And the hard opponent hits harder than the easy one:
     /// over six bouts against each, three with a player who does nothing and
-    /// three with one who only jabs, it lands at least one more clean punch a
-    /// bout. Those two show it best, about 7 and 6 more a bout, never under 28
-    /// more over any such six; on the careful player it lands one more a bout
-    /// on average over 48, and over twelve, as this judged before, chance alone
-    /// hid that half of the time (`tools/bouts_summary.py`). Hard need not do
-    /// better than easy on that player for now (the user's word, 2026-12-23).
+    /// three with one who only jabs, it lands at least a quarter more clean
+    /// punches for each second the two are in reach. Over 48 such bouts it
+    /// lands 0.9 a second and the easy one 0.5 (2026-12-26). Counted by the
+    /// bout, as this judged before, a knockdown looked like weakness: a player
+    /// put down after three seconds is hit no more, and the count is the rest
+    /// of the bout. Over any six bouts each a hard opponent as good as today's
+    /// passes 99.6 times in 100 and one no better than the easy one 3 to 5
+    /// times, where one more punch a bout let that one pass 25 times. On the
+    /// careful player hard need not do better than easy for now (the user's
+    /// word, 2026-12-23).
     #[test]
     fn a_careful_player_beats_easy_and_hard_hits_harder() {
         const CAREFUL: u32 = 12;
@@ -1334,15 +1338,19 @@ mod tests {
             player > lands_on_it,
             "the careful player lands {player} clean punches on the easy opponent, which lands {lands_on_it}"
         );
-        let (easy_lands, hard_lands) = (clean(easy, RIGHT), clean(hard, RIGHT));
+        let a_second = |bouts: &[Tally]| -> f64 {
+            let in_reach: f64 = bouts.iter().map(|bout| bout.in_reach).sum();
+            f64::from(clean(bouts, RIGHT)) / in_reach
+        };
+        let (easy_lands, hard_lands) = (a_second(easy), a_second(hard));
         println!(
-            "over {CAREFUL} bouts the careful player lands {player} clean punches on the easy opponent, which lands {lands_on_it}; on a player who stands and one who jabs the easy opponent lands {easy_lands} ({:?}) and the hard one {hard_lands} ({:?})",
+            "over {CAREFUL} bouts the careful player lands {player} clean punches on the easy opponent, which lands {lands_on_it}; on a player who stands and one who jabs the easy opponent lands {easy_lands:.2} a second in reach ({:?}) and the hard one {hard_lands:.2} ({:?})",
             each(easy, RIGHT),
             each(hard, RIGHT),
         );
         assert!(
-            hard_lands >= easy_lands + 2 * EACH,
-            "the hard opponent lands {hard_lands} clean punches ({:?}), the easy one {easy_lands} ({:?})",
+            hard_lands >= 1.25 * easy_lands,
+            "the hard opponent lands {hard_lands:.2} clean punches a second in reach ({:?}), the easy one {easy_lands:.2} ({:?})",
             each(hard, RIGHT),
             each(easy, RIGHT),
         );
