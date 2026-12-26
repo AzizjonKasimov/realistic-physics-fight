@@ -70,6 +70,12 @@ py -3 tools/rounds.py --set muscle_fatigue=15 --set muscle_fatigue=10
 
 shows whether punches still hurt in the last round: it plays whole three-round bouts side by side, as things are and with each `--set` of engine settings, and prints round by round how much strength each fighter's arms have left, how fast its crosses land, how fast its punches turn the other's head, how many of them rock it, and the counts. `--players`, `--levels`, and `--seeds` pick the bouts (the bout trial's names), `--by-player` prints a table for each scripted player, and `--exe FILE` plays a bout trial already built, another build's too. It changes nothing in the project.
 
+```powershell
+.\tools\iphone_check.ps1
+```
+
+plays the phones' own page (`web/pad.html`) with real touches in Safari on iPhone simulators, on GitHub's Macs (`.github/workflows/iphone-check.yml`, `tools/iphone/play.py`), beside the page of `main`, and says which touches zoom it, leave a button pressed, or never reach the game, in about an hour. Run it after any change to `web/pad.html`, with the branch pushed: an iPhone zooms a page at two quick taps when it finds that nothing took a tap, whatever `touch-action` says, and no browser on a PC shows it. `-Base none` plays only the branch's page, in half the time, and `-Joins 100` only taps the join screen, fast and at random, on that many fresh pages, for a zoom that comes once in many tries. It needs `gh`, signed in, and only starts a run and downloads what came of it.
+
 Every text file has Unix line endings (LF), in the repository and in every checkout: `.gitattributes` says so whatever Git for Windows' `core.autocrlf` asks for, and `rustfmt.toml` has `cargo fmt` write them, as in the engine's repository. The engine's `.\tools\line_endings.ps1 -Path <this checkout>` switches a checkout made before them, without changing what git sees in the files.
 
 ### Film the game
