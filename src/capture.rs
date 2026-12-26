@@ -523,10 +523,8 @@ pub async fn run(request: Request) {
         // Filmed live, the frames of slow motion that bring no step yet are
         // pictures too, and as long in the sound.
         while request.live && game.running && game.steps_due(LIVE_FRAME) == 0 {
-            film(&mut game, &request, &shown, frame, &mut filmed).await;
-            if let Some((_, mix)) = sound.as_mut().filter(|_| frame >= request.from) {
-                mix.step(&realistic_physics::sound::Heard::default());
-            }
+            let mix = sound.as_mut().map(|(_, mix)| mix);
+            film(&mut game, &request, &shown, frame, &mut filmed, mix).await;
         }
         for (_, name, value) in request
             .settings
@@ -566,11 +564,9 @@ pub async fn run(request: Request) {
             }
             None => {}
         }
-        if let Some((foley, mix)) = sound.as_mut() {
-            let heard = foley.hear(&game.world);
-            if !request.live || frame + 1 >= request.from {
-                mix.step(&heard);
-            }
+        // Filmed live, the game itself says when each step is heard (`film`).
+        if let Some((foley, mix)) = sound.as_mut().filter(|_| !request.live) {
+            mix.step(&foley.hear(&game.world));
         }
         let side = |fighter: usize| if fighter == LEFT { "left" } else { "right" };
         // Each move either fighter sets off, the computer opponent's too, as
@@ -637,7 +633,8 @@ pub async fn run(request: Request) {
             println!("step {}: {how}", frame + 1);
         }
         if request.live {
-            film(&mut game, &request, &shown, frame + 1, &mut filmed).await;
+            let mix = sound.as_mut().map(|(_, mix)| mix);
+            film(&mut game, &request, &shown, frame + 1, &mut filmed, mix).await;
         } else if let Some(every) = request.every.filter(|&every| every > 0) {
             if frame + 1 >= request.from && (frame + 1) % every == 0 {
                 save(&game, &request, &shown, Some(frame + 1)).await;
@@ -674,26 +671,44 @@ fn layout(request: &Request) -> Layout {
 
 /// A picture filmed live after `step` steps: the game as its player's screen
 /// shows it now, between its last two steps, saved if `--every` and `--from`
-/// want it.
+/// want it, and what is heard with it added to `mix`.
 async fn film(
     game: &mut Game,
     request: &Request,
     held: &[Button],
     step: usize,
     filmed: &mut usize,
+    mix: Option<&mut realistic_physics::sound::Mixdown<'_>>,
 ) {
-    if step < request.from {
-        return;
+    // Whether it is saved or not: here the game cuts to a hard hit.
+    let was = game.impact.showing();
+    game.blend();
+    let now = game.impact.showing();
+    if game.impact.slowed() && now != was {
+        println!(
+            "picture {}, step {step}: slow motion, {now:?}, from step {:.1}",
+            *filmed + 1,
+            game.shown_at()
+        );
     }
-    *filmed += 1;
-    if request
-        .every
-        .is_some_and(|every| every > 0 && *filmed % every == 0)
-    {
-        game.blend();
-        save(game, request, held, Some(*filmed)).await;
-        game.restore();
+    let mut heard = realistic_physics::sound::Heard::default();
+    for sensed in game.take_sensed() {
+        heard.cues.extend(sensed.heard.cues);
+        heard.beds = sensed.heard.beds;
     }
+    if step >= request.from {
+        if let Some(mix) = mix {
+            mix.step(&heard);
+        }
+        *filmed += 1;
+        if request
+            .every
+            .is_some_and(|every| every > 0 && *filmed % every == 0)
+        {
+            save(game, request, held, Some(*filmed)).await;
+        }
+    }
+    game.restore();
 }
 
 /// Draws the game as it is and saves the screen; `step` names a frame saved

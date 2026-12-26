@@ -463,13 +463,16 @@ pub fn draw_parts(game: &Game, layout: &Layout, held: &[Button], parts: Parts) {
     rp::draw::draw_effects(&scene);
     set_default_camera();
     // A card between rounds, during a count, or at the end stands where the
-    // tags are. A fighter going down is seen to the floor first, in slow
-    // motion, before any card.
+    // tags are. A hard hit is seen to its end first, in slow motion, before any
+    // card.
     let slowed = game.impact.slowed();
     let count = game.bout.count().filter(|_| !slowed);
+    let resting = match game.bout.stage() {
+        Stage::Break(round) if !slowed => Some(round),
+        _ => None,
+    };
     let outcome = game.ended();
-    let carded = parts.cards
-        && (matches!(game.bout.stage(), Stage::Break(_)) || count.is_some() || outcome.is_some());
+    let carded = parts.cards && (resting.is_some() || count.is_some() || outcome.is_some());
     // Nor do the tags stand in a close-up's way.
     if parts.tags && !carded && game.camera.push < 0.2 {
         draw_tags(game, view, &palette);
@@ -500,7 +503,7 @@ pub fn draw_parts(game: &Game, layout: &Layout, held: &[Button], parts: Parts) {
     if !parts.cards {
         return;
     }
-    if let Stage::Break(round) = game.bout.stage() {
+    if let Some(round) = resting {
         draw_break(game, layout, round, &palette);
     }
     if let Some(count) = count {

@@ -12,7 +12,7 @@ use rp::scenarios::SCENARIO_WIDTH;
 
 use crate::game::{Game, LEFT, RIGHT};
 use crate::hud::Layout;
-use crate::impact::HARD;
+use crate::impact::{Kind, HARD};
 use crate::opponent::{Level, REACH};
 use crate::style::{self, Style};
 use crate::trial::{watch_bout, watch_live, Player};
@@ -276,34 +276,69 @@ fn print_hits() {
     );
 }
 
-/// How often the slow motion of a hard hit comes, and how much of the player's
-/// time it takes: each opponent's bout played frame by frame, as the game's
-/// loop does.
+/// How often slow motion comes, how much of the player's time it takes, and how
+/// the picture cuts to a hard hit: each opponent's bout played frame by frame,
+/// as the game's loop does, with one careful player and one who presses.
 #[test]
 #[ignore = "prints how often the fight slows down; run with --ignored --nocapture"]
 fn print_moments() {
     const FRAME: f64 = 1.0 / 60.0;
+    #[derive(Default)]
+    struct Kept {
+        kinds: [u32; 3],
+        /// Falls while the fight was in slow motion, and others.
+        falls: [u32; 2],
+        down: [bool; 2],
+        slowed: u32,
+        frames: u32,
+        was: Option<Kind>,
+        /// For each cut, how far past the touch the screen had come before it
+        /// and how far before the touch it began again, in steps.
+        cuts: Vec<(f64, f64)>,
+        shown: f64,
+    }
     let seconds = number("RP_SECONDS", 40.0);
-    let told: Vec<([u32; 4], u32, u32)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = style::ALL
-            .into_iter()
-            .map(|who| {
+    let seeds = number("RP_BOUTS", 1.0) as u64;
+    let bouts: Vec<(Style, Player, u64)> = style::ALL
+        .into_iter()
+        .flat_map(|who| [(who, Player::Boxer), (who, Player::Presser)])
+        .flat_map(|(who, player)| (0..seeds).map(move |seed| (who, player, 7 + seed)))
+        .collect();
+    let told: Vec<Kept> = std::thread::scope(|scope| {
+        let handles: Vec<_> = bouts
+            .iter()
+            .map(|&(who, player, seed)| {
                 scope.spawn(move || {
                     let rules = crate::bout::Rules::default();
                     let materials = rp::Materials::default();
-                    let game = Game::against(who, 7, Level::Normal, rules, materials);
-                    let (mut kinds, mut slowed, mut frames) = ([0; 4], 0, 0);
-                    let mut was = None;
-                    watch_live(game, Player::Boxer, 7, seconds, FRAME, |game| {
+                    let game = Game::against(who, seed, Level::Normal, rules, materials);
+                    let mut kept = Kept::default();
+                    watch_live(game, player, seed, seconds, FRAME, |game| {
                         let now = game.impact.showing();
-                        if let Some(kind) = now.filter(|_| now != was) {
-                            kinds[kind as usize] += 1;
+                        if let Some(kind) = now.filter(|_| now != kept.was) {
+                            kept.kinds[kind as usize] += 1;
                         }
-                        was = now;
-                        slowed += u32::from(game.impact.slowed());
-                        frames += 1;
+                        kept.was = now;
+                        for fighter in [LEFT, RIGHT] {
+                            let down = game.world.fighter_fallen(fighter);
+                            if down && !kept.down[fighter] {
+                                kept.falls[usize::from(!game.impact.slowed())] += 1;
+                            }
+                            kept.down[fighter] = down;
+                        }
+                        kept.slowed += u32::from(game.impact.slowed());
+                        kept.frames += 1;
+                        let shown = game.shown_at();
+                        if let Some(touch) = game.impact.touches().filter(|_| shown < kept.shown) {
+                            kept.cuts.push((kept.shown - touch, touch - shown));
+                            println!(
+                                "{} against {player:?}, seed {seed}: a hard hit at step {touch:.1}",
+                                game.who().name
+                            );
+                        }
+                        kept.shown = shown;
                     });
-                    (kinds, slowed, frames)
+                    kept
                 })
             })
             .collect();
@@ -312,27 +347,37 @@ fn print_moments() {
             .map(|handle| handle.join().expect("a bout played through"))
             .collect()
     });
-    let minutes = told
-        .iter()
-        .map(|&(_, _, frames)| f64::from(frames))
-        .sum::<f64>()
-        / 3600.0;
-    let slowed = told
-        .iter()
-        .map(|&(_, slowed, _)| f64::from(slowed))
-        .sum::<f64>()
-        / 3600.0;
+    let sum = |of: &dyn Fn(&Kept) -> u32| told.iter().map(|kept| f64::from(of(kept))).sum::<f64>();
+    let minutes = sum(&|kept| kept.frames) / 3600.0;
     println!("in {minutes:.1} minutes of the player's time, each a minute:");
-    for (kind, name) in ["touches that hold", "hard hits", "knockouts", "falls"]
+    for (kind, name) in ["touches that hold", "hard hits", "knockouts"]
         .iter()
         .enumerate()
     {
-        let count: u32 = told.iter().map(|(kinds, ..)| kinds[kind]).sum();
-        println!("  {name}: {:.1}", f64::from(count) / minutes);
+        println!("  {name}: {:.1}", sum(&|kept| kept.kinds[kind]) / minutes);
     }
     println!(
+        "  falls: {:.1} in slow motion, {:.1} not",
+        sum(&|kept| kept.falls[0]) / minutes,
+        sum(&|kept| kept.falls[1]) / minutes
+    );
+    println!(
         "  slowed for {:.0} of 100 of the time",
-        100.0 * slowed / minutes
+        100.0 * sum(&|kept| kept.slowed) / sum(&|kept| kept.frames)
+    );
+    let cuts: Vec<(f64, f64)> = told.into_iter().flat_map(|kept| kept.cuts).collect();
+    if cuts.is_empty() {
+        return;
+    }
+    let (mut past, mut before): (Vec<f64>, Vec<f64>) = cuts.iter().copied().unzip();
+    let unseen = past.iter().filter(|&&past| past < 0.0).count();
+    println!(
+        "{} cuts to a hard hit: the touch had not been seen yet in {unseen}, and the screen was {:.1} steps past it half of the time, {:.1} at the most; each began {:.1} steps before the touch half of the time, {:.1} at the least",
+        cuts.len(),
+        at(&mut past, 0.5),
+        at(&mut past, 1.0),
+        at(&mut before, 0.5),
+        at(&mut before, 0.0),
     );
 }
 

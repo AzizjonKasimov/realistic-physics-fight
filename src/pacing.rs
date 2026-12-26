@@ -96,6 +96,12 @@ impl Pacing {
         due.min(most)
     }
 
+    /// Has the next picture show the fight `between` of the way through its
+    /// last step, the fight having gone back (`rewind.rs`).
+    pub fn show(&mut self, between: f64, step: f64) {
+        self.owed = (between.clamp(0.0, 1.0) - 0.5) * step;
+    }
+
     /// Tells how long the frame's work took, its steps and drawing, in
     /// seconds, once it is done.
     pub fn worked(&mut self, seconds: f64) {

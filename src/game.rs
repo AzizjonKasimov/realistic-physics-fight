@@ -19,18 +19,22 @@
 //! no winner, and arms that never tire, for the fun of it (the user's idea,
 //! 2026-12-22). Against the dummy (`Level::Dummy`) it is so from the start.
 
+use std::collections::VecDeque;
+
 use realistic_physics as rp;
 use rp::draw::Kit;
 use rp::scenarios::SCENARIO_WIDTH;
+use rp::sound::{Foley, Heard};
 
 use crate::arena::Arena;
 use crate::bout::{self, Bell, Bout, Outcome, Rules};
 use crate::camera::Camera;
 use crate::controls::Act;
-use crate::impact::Impact;
+use crate::impact::{Hit, Impact, Kind, FROM_BEFORE};
 use crate::opponent::{Itself, Level, Opponent, Sight, LAST_PUSH_SECONDS};
 use crate::pacing::Pacing;
 use crate::page::{self, Moment};
+use crate::rewind::{Kept, Rewind, Told};
 use crate::style::{self, Style};
 
 /// The fighter standing on the left, whom a player alone plays.
@@ -56,6 +60,14 @@ const STEP: f64 = 0.17;
 /// fighters' arms as long as that, however short it is on the clock.
 const BOXERS_BREAK: f64 = 60.0;
 
+/// How long the camera takes to follow a struck head in the slow motion of a
+/// hard hit, in seconds of the player's time, to all but a third of the way:
+/// followed at once, the head stood still on the screen and the ring moved.
+const AIM_SECONDS: f64 = 0.35;
+
+/// How many steps' sounds and feels wait for somebody to take them.
+const MOST_WAITING: usize = 240;
+
 /// Something a fighter's player feels through a controller that rumbles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Feel {
@@ -73,6 +85,25 @@ impl Feel {
         match self {
             Feel::Landed(fighter) | Feel::Hit(fighter) | Feel::Down(fighter) => fighter,
         }
+    }
+}
+
+/// What a step sounded and felt like, kept until the screen shows it: in slow
+/// motion that is up to an eighth of a second after the world made it, and a
+/// sound that comes 45 ms before its picture is noticed (ITU-R BT.1359).
+pub struct Sensed {
+    step: u64,
+    /// When a punch touched in it, in steps of the fight, if one landed clean.
+    touched: Option<f64>,
+    pub heard: Heard,
+    pub feels: Vec<Feel>,
+}
+
+#[cfg(test)]
+impl Sensed {
+    /// When a punch touched in the step, if one landed clean.
+    pub fn touched_at(&self) -> Option<f64> {
+        self.touched
     }
 }
 
@@ -100,11 +131,30 @@ pub struct Game {
     /// The ring and the crowd round the fight (`arena.rs`).
     pub arena: Arena,
     /// Where everything was before the last step, and where it really is
-    /// while a frame draws it between the two.
+    /// while a frame draws it between the two; and where everything was as the
+    /// last fist to land touched, for the picture to hold there.
     earlier: rp::MotionSnapshot,
     actual: rp::MotionSnapshot,
+    touch: rp::MotionSnapshot,
     /// How many steps each frame runs (`pacing.rs`).
     pacing: Pacing,
+    /// How many steps the world has made.
+    stepped: u64,
+    /// Whether frames are drawn of the fight, rather than its steps run alone,
+    /// and whether it is shown in slow motion now.
+    live: bool,
+    slow: bool,
+    /// How long the last frame was, in seconds of the player's time and of the
+    /// fight's.
+    passed: [f64; 2],
+    /// The way back to just before a hard hit (`rewind.rs`), and the hit that
+    /// has just turned out one.
+    rewind: Rewind,
+    hard: Option<Hit>,
+    /// What listens to the world, and what the last steps sounded and felt
+    /// like, until the screen shows them.
+    foley: Foley,
+    sensed: VecDeque<Sensed>,
     pub running: bool,
     /// The sound is switched off.
     pub muted: bool,
@@ -114,8 +164,6 @@ pub struct Game {
     /// The step each fighter's player holds, on its key, its button, or a
     /// controller, which it keeps taking, a step at a time, while it is held.
     walking: [Option<Act>; 2],
-    /// What the fighters' players have felt since the last frame took it.
-    feels: Vec<Feel>,
     opponent: Opponent,
     /// How long since a second player last pressed the right fighter's
     /// keys, in seconds; none while nobody has.
@@ -190,12 +238,20 @@ impl Game {
             world,
             earlier,
             actual: rp::MotionSnapshot::default(),
+            touch: rp::MotionSnapshot::default(),
             pacing: Pacing::default(),
+            stepped: 0,
+            live: false,
+            slow: false,
+            passed: [0.0; 2],
+            rewind: Rewind::default(),
+            hard: None,
+            foley: Foley::new(),
+            sensed: VecDeque::new(),
             running: true,
             muted: false,
             acts: [[false; 4]; 2],
             walking: [None; 2],
-            feels: Vec::new(),
             opponent: Opponent::new(level, who, seed),
             second_player: None,
             names: [None, None],
@@ -311,10 +367,36 @@ impl Game {
         }
     }
 
-    /// What the fighters' players felt since this was last asked: punches
-    /// landed and taken clean, and knockdowns, for the controllers to rumble.
+    /// What the steps the screen has come to since this was last asked sounded
+    /// and felt like: punches landed and taken clean, and knockdowns, for the
+    /// controllers to rumble. At the fight's own speed a punch waits a step
+    /// after its own, by which it is known whether it is a hard hit, which is
+    /// heard and felt only as it is seen, slowly.
+    pub fn take_sensed(&mut self) -> Vec<Sensed> {
+        let now = self.shown_at() + 1.0e-6;
+        let waits = |sensed: &Sensed| match sensed.touched {
+            Some(at) => at > now || !self.slow && sensed.step >= self.stepped,
+            None => self.slow && sensed.step as f64 - 0.5 > now,
+        };
+        let ready = self
+            .sensed
+            .iter()
+            .take_while(|&sensed| !(self.live && waits(sensed)))
+            .count();
+        self.sensed.drain(..ready).collect()
+    }
+
+    /// What the steps since this was last asked felt like.
+    #[cfg(test)]
     pub fn take_feels(&mut self) -> Vec<Feel> {
-        std::mem::take(&mut self.feels)
+        let sensed = self.take_sensed();
+        sensed.into_iter().flat_map(|sensed| sensed.feels).collect()
+    }
+
+    /// The moment of the fight the screen shows, in steps since it began.
+    pub fn shown_at(&self) -> f64 {
+        let step = self.world.materials().fixed_dt;
+        self.stepped as f64 - 1.0 + self.pacing.between(step)
     }
 
     /// Each fighter whose player holds a step takes its next step once the
@@ -404,35 +486,39 @@ impl Game {
     }
 
     /// Runs the simulation steps a frame `frame_dt` seconds long brings,
-    /// each at the engine's fixed step, `hear` hearing each, and returns how
-    /// many it ran (`pacing.rs`).
-    pub fn advance(&mut self, frame_dt: f64, mut hear: impl FnMut(&rp::World)) -> u32 {
+    /// each at the engine's fixed step, and returns how many it ran
+    /// (`pacing.rs`).
+    pub fn advance(&mut self, frame_dt: f64) -> u32 {
         let steps = self.steps_due(frame_dt);
         for _ in 0..steps {
             self.step();
-            hear(&self.world);
         }
         steps
     }
 
     /// How many steps a frame `frame_dt` seconds long brings, fewer in the
-    /// slow motion of a hard hit (`impact.rs`), whose push the camera makes in
-    /// the player's own time. `advance` runs them; a capture that films the
-    /// game as its player sees it runs them itself.
+    /// slow motion of a hard hit (`impact.rs`), and none while the steps before
+    /// it are made again (`rewind.rs`), which this does itself. `advance` runs
+    /// them; a capture that films the game as its player sees it runs them
+    /// itself.
     pub fn steps_due(&mut self, frame_dt: f64) -> u32 {
+        self.live = true;
         self.dress();
         if !self.running {
+            self.passed = [0.0; 2];
             return 0;
         }
-        let speed = self.impact.pass(frame_dt);
-        self.arena.pass(frame_dt, self.impact.showing());
-        let (push, on) = self.impact.push();
-        self.camera.push = push;
-        if let Some(place) = self.struck_place(on) {
-            self.camera.on = place;
+        let speed = self.impact.pass(frame_dt, self.shown_at());
+        self.passed = [frame_dt, frame_dt * speed];
+        self.slow = self.impact.slowed();
+        self.world.keep_path(self.slow);
+        self.arena.pass(frame_dt, self.impact.struck());
+        let step = self.world.materials().fixed_dt;
+        let mut due = self.pacing.steps(frame_dt, speed, step);
+        while due > 0 && self.step_again() {
+            due -= 1;
         }
-        self.pacing
-            .steps(frame_dt, speed, self.world.materials().fixed_dt)
+        due
     }
 
     /// Has the right fighter look like the computer opponent, or like the red
@@ -570,6 +656,7 @@ impl Game {
     /// its fighter, which a bout recorded and replayed (`step_moves`) plays
     /// step for step.
     pub fn step(&mut self) -> Vec<(usize, rp::Move)> {
+        while self.step_again() {}
         let dt = self.world.materials().fixed_dt;
         if let Some(idle) = &mut self.second_player {
             *idle += dt;
@@ -643,6 +730,7 @@ impl Game {
     /// did. The bout's clock and count and the camera go on as in `step`.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn step_moves(&mut self, moves: &[(usize, rp::Move)]) {
+        while self.step_again() {}
         self.step_world(moves);
     }
 
@@ -650,23 +738,13 @@ impl Game {
     /// count and the camera following it.
     fn step_world(&mut self, moves: &[(usize, rp::Move)]) {
         let dt = self.world.materials().fixed_dt;
-        let mut input = rp::InputState::default();
-        for (slot, &made) in input.moves.iter_mut().zip(moves) {
-            *slot = Some(made);
-        }
-        self.world.capture_motion(&mut self.earlier);
-        self.world.step(dt, &input, SCENARIO_WIDTH);
-        self.rim.refresh(&self.world);
+        self.hard = self.move_on(moves).filter(|_| self.live);
         self.elapsed += dt;
-        self.camera.follow(&self.world, dt);
-        self.impact.watch(&self.world);
+        let mut told = Told {
+            moves: moves.to_vec(),
+            ..Told::default()
+        };
         let down = [LEFT, RIGHT].map(|fighter| self.world.fighter_fallen(fighter));
-        for punch in self.world.landed_punches() {
-            if bout::clean(punch.struck) {
-                self.feels
-                    .extend([Feel::Landed(punch.by), Feel::Hit(punch.on)]);
-            }
-        }
         if matches!(self.bout.stage(), bout::Stage::Break(_)) {
             // The break's seconds each rest the arms as their share of a
             // boxer's minute does. Left to the seconds alone, a break gave
@@ -674,9 +752,8 @@ impl Game {
             // stance working them all the while, and by the third round the
             // punches hurt nobody (2026-12-22).
             let seconds = dt * BOXERS_BREAK / self.bout.rules.break_seconds;
-            for fighter in [LEFT, RIGHT] {
-                self.world.rest_arms(fighter, seconds);
-            }
+            self.rest_arms(seconds);
+            told.rest = Some(seconds);
         }
         let bell = self.bout.tick(dt, self.world.landed_punches(), down);
         match bell {
@@ -688,18 +765,157 @@ impl Game {
             // The fight goes on after a count, or a round begins: the
             // opponent starts afresh.
             Some(Bell::RoundBegins(_) | Bell::Box) => self.opponent.new_round(),
-            Some(Bell::Knockdown(fighter)) => self.feels.push(Feel::Down(fighter)),
+            Some(Bell::Knockdown(fighter)) => told.knocked_down = Some(fighter),
             Some(Bell::RoundOver(_)) | None => {}
         }
+        self.sense(told.knocked_down);
+        if self.live {
+            let worth = self.impact.ready() && self.hard.is_none();
+            let (world, foley) = (&self.world, &self.foley);
+            self.rewind.watch(world, foley, self.stepped, told, worth);
+        }
+    }
+
+    /// The world makes a step, told `moves`, and the screen's own things take it
+    /// in: the outline, the camera, and the big hits, one of which this returns
+    /// if a punch has just turned out one.
+    fn move_on(&mut self, moves: &[(usize, rp::Move)]) -> Option<Hit> {
+        let dt = self.world.materials().fixed_dt;
+        let mut input = rp::InputState::default();
+        for (slot, &made) in input.moves.iter_mut().zip(moves) {
+            *slot = Some(made);
+        }
+        self.world.capture_motion(&mut self.earlier);
+        self.world.step(dt, &input, SCENARIO_WIDTH);
+        self.stepped += 1;
+        self.rim.refresh(&self.world);
+        if let Some(touch) = self.world.touch() {
+            self.touch.clone_from(touch);
+        }
+        if !self.slow {
+            self.camera.follow(&self.world, dt);
+        }
+        self.impact.watch(&self.world, self.stepped)
+    }
+
+    /// Both fighters' arms rest as `seconds` on the stool would rest them.
+    fn rest_arms(&mut self, seconds: f64) {
+        for fighter in [LEFT, RIGHT] {
+            self.world.rest_arms(fighter, seconds);
+        }
+    }
+
+    /// Takes in what the last step sounded and felt like, `knocked_down` having
+    /// been knocked down in it, until the screen shows it (`take_sensed`).
+    fn sense(&mut self, knocked_down: Option<usize>) {
+        let (mut touched, mut feels) = (None, Vec::new());
+        for punch in self.world.landed_punches() {
+            if bout::clean(punch.struck) {
+                feels.extend([Feel::Landed(punch.by), Feel::Hit(punch.on)]);
+                let at = self.stepped as f64 - 1.0 + punch.at;
+                touched = Some(touched.map_or(at, |first: f64| first.min(at)));
+            }
+        }
+        feels.extend(knocked_down.map(Feel::Down));
+        let heard = if self.live {
+            self.foley.hear(&self.world)
+        } else {
+            Heard::default()
+        };
+        self.sensed.push_back(Sensed {
+            step: self.stepped,
+            touched,
+            heard,
+            feels,
+        });
+        if self.sensed.len() > MOST_WAITING {
+            self.sensed.pop_front();
+        }
+    }
+
+    /// A step made again on the way to a hard hit, if one is left to make: the
+    /// world alone, told what it was told, and nothing of the bout.
+    fn step_again(&mut self) -> bool {
+        let Some(told) = self.rewind.next() else {
+            return false;
+        };
+        self.move_on(&told.moves);
+        if let Some(seconds) = told.rest {
+            self.rest_arms(seconds);
+        }
+        self.sense(told.knocked_down);
+        #[cfg(test)]
+        self.rewind.check(&self.world);
+        true
+    }
+
+    /// Goes back to just before `hit`, to show it slowly from there: to
+    /// `FROM_BEFORE` steps before its fist touched, or to where the punch set
+    /// off if it was quicker than that.
+    fn go_back(&mut self, hit: &Hit) {
+        #[cfg(test)]
+        self.rewind.must_come_to(&self.world);
+        let kept = self.rewind.back(hit.by, self.stepped);
+        self.impact.show(hit, kept.is_some());
+        let Some(Kept { world, foley, step }) = kept else {
+            return;
+        };
+        (self.world, self.foley, self.stepped) = (world, foley, step);
+        self.impact.go_back(&self.world);
+        self.slow = true;
+        self.world.keep_path(true);
+        let from = (hit.touched - FROM_BEFORE).max(step as f64);
+        while self.stepped == step || (self.stepped as f64) < from {
+            self.step_again();
+        }
+        // What came before the cut was heard the first time.
+        self.sensed.clear();
+        let through = from - (self.stepped as f64 - 1.0);
+        self.pacing.show(through, self.world.materials().fixed_dt);
+        self.passed = [0.0; 2];
     }
 
     /// Moves everything to where this frame shows it, between the last two
     /// steps, so it moves as smoothly as the screen refreshes; `restore`
-    /// puts it back before the world steps again.
+    /// puts it back before the world steps again. A hard hit is cut to here,
+    /// before the frame is drawn.
     pub fn blend(&mut self) {
+        if let Some(hit) = self.hard.take() {
+            self.go_back(&hit);
+        }
         let alpha = self.pacing.between(self.world.materials().fixed_dt);
-        self.world
-            .blend_motion(&self.earlier, alpha, &mut self.actual);
+        let (earlier, actual) = (&self.earlier, &mut self.actual);
+        let holds = self.impact.showing() == Some(Kind::Touch);
+        if holds && self.world.touch().is_none() {
+            self.world.show(&self.touch, actual);
+        } else if self.slow {
+            self.world.blend_motion_along(earlier, alpha, actual);
+        } else {
+            self.world.blend_motion(earlier, alpha, actual);
+        }
+        self.aim();
+    }
+
+    /// The camera takes in the frame about to be drawn: in slow motion, whose
+    /// steps are too few to follow the fighters smoothly by, it follows them as
+    /// they are drawn; and it pushes in on the head a hard hit strikes.
+    fn aim(&mut self) {
+        let [seconds, of_the_fight] = self.passed;
+        if self.slow {
+            self.camera.follow(&self.world, of_the_fight);
+        }
+        let cut = self.camera.push <= 0.0;
+        let (push, on) = self.impact.push();
+        self.camera.push = push;
+        if let Some(place) = self.struck_place(on) {
+            let follows = if cut {
+                1.0
+            } else {
+                1.0 - (-seconds / AIM_SECONDS).exp()
+            };
+            self.camera.on.x += (place.x - self.camera.on.x) * follows;
+            self.camera.on.y += (place.y - self.camera.on.y) * follows;
+        }
     }
 
     /// Puts everything back where it really is after `blend`.

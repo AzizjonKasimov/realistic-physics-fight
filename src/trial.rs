@@ -238,14 +238,15 @@ pub fn watch_bout(
 
 /// Plays `game` as the game's own loop does, a frame of `frame` seconds at a
 /// time for `seconds` of the player's time, slow motion included, with
-/// `player` playing the left fighter and `watch` shown the game each frame.
+/// `player` playing the left fighter and `watch` shown the game each frame, as
+/// it is drawn.
 pub fn watch_live(
     mut game: Game,
     player: Player,
     seed: u64,
     seconds: f64,
     frame: f64,
-    mut watch: impl FnMut(&Game),
+    mut watch: impl FnMut(&mut Game),
 ) {
     let mut script = Script::new(player, seed ^ 0x5EED);
     let dt = game.world.materials().fixed_dt;
@@ -257,7 +258,9 @@ pub fn watch_live(
             script.play(&mut game, dt);
             game.step();
         }
-        watch(&game);
+        game.blend();
+        watch(&mut game);
+        game.restore();
     }
 }
 

@@ -3,6 +3,14 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.23 (2026-12-26)
+
+- Six opponents. Each fight brings another one, with his own look and his own way to fight: GRAVITY always comes closer, ORBIT hits you and moves away, REACTION punches back, FORCE throws only his hardest punch, INERTIA is slow to start and hard to stop, and nobody knows what CHAOS does next.
+- A really hard hit is shown in slow motion and close up, from just before the fist lands. If the punch makes his legs give way, you see that slowly too.
+- The camera follows the two fighters. On a phone they are about twice as big as before.
+- The fight stands in a boxing ring, with a crowd that jumps up at the hard hits.
+- The physics are the same: punches land as often and as hard as before.
+
 ## v0.22 (2026-12-26)
 
 - The fighters almost never tear their own skin and muscle any more when they punch or fall. In 128 test fights, 19 of their fibers tore where no punch had just hit, before 178.

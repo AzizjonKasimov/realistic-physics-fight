@@ -26,12 +26,13 @@ mod pads;
 mod page;
 #[cfg(test)]
 mod readouts;
+mod rewind;
 mod style;
 #[cfg(test)]
 mod trial;
 
 use controls::{Act, Button, Controls, Intents};
-use game::{Game, LEFT, RIGHT};
+use game::{Feel, Game, LEFT, RIGHT};
 use hud::{Layout, Prompts};
 use page::Moment;
 
@@ -139,12 +140,15 @@ async fn run() {
         }
         apply(&mut game, &intents);
         let began = page::now_ms();
-        let steps = game.advance(dt, |world| sound.hear(world));
+        let steps = game.advance(dt);
         let stepped = page::now_ms();
         page::show_stands(game.stands(LEFT), game.stands(RIGHT));
-        rumble(&mut game, &controls);
-        sound.play(dt as f32, game.muted, game.running);
         game.blend();
+        for sensed in game.take_sensed() {
+            rumble(&game, &controls, &sensed.feels);
+            sound.add(sensed.heard);
+        }
+        sound.play(dt as f32, game.muted, game.running);
         hud::draw(&game, &layout, controls.held());
         game.restore();
         let drawn = page::now_ms();
@@ -154,11 +158,11 @@ async fn run() {
     }
 }
 
-/// Rumbles the controllers of the players who felt something since the last
-/// frame: those that play the fighter, the right one only while a second
-/// player plays it rather than the computer.
-fn rumble(game: &mut Game, controls: &Controls) {
-    for feel in game.take_feels() {
+/// Rumbles the controllers of the players who felt `feels`: those that play
+/// the fighter, the right one only while a second player plays it rather than
+/// the computer.
+fn rumble(game: &Game, controls: &Controls, feels: &[Feel]) {
+    for &feel in feels {
         let fighter = feel.fighter();
         if fighter == RIGHT && !game.second_player_plays() {
             continue;
