@@ -3,6 +3,13 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.26 (2026-12-27)
+
+- A fist that hits a head stays on it and pushes it back. Before, 8 of 100 fists went on through the head. In 320 test fights now, none of 3,026 did.
+- The whole arm is behind the fist, so a hit pushes the head farther. Before, the hand alone took the push back from the hit, and 18 of 100 fists were thrown back off the head. Now 2 of 100 are.
+- Punches to the body too: before, 4 of 100 gloves went 6 cm or more into it. In 160 test fights now, 1 of 377 did.
+- The opponent lands a few punches less: 34 clean ones in a one-minute test bout, before 39.
+
 ## v0.25 (2026-12-27)
 
 - The fighters have shoulders: each arm hangs on a shoulder blade that slides over the ribs, held by a collarbone and moved by muscles. Before, an arm hung on a hidden point in the chest, and in a punch its joint could lie up to 6 cm outside the skin.
