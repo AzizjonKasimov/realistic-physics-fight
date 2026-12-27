@@ -3,6 +3,13 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.25 (2026-12-27)
+
+- The fighters have shoulders: each arm hangs on a shoulder blade that slides over the ribs, held by a collarbone and moved by muscles. Before, an arm hung on a hidden point in the chest, and in a punch its joint could lie up to 6 cm outside the skin.
+- Flesh joins each arm to the chest and moves with the shoulder.
+- The AI that moves the fighters practised with the new shoulders and moves each shoulder blade by itself.
+- The opponent is a little more dangerous. In test fights 90 of 100 of his punches landed, before 84, and a player who only stood there went down in all 36 fights, before in 26.
+
 ## v0.24 (2026-12-26)
 
 - The muscles of the fighters get hard when they work, as real ones do: the harder a muscle pulls, the less its flesh gives and swings. A tensed belly pushes back about 3 times as hard as a relaxed one. Before, both were equally soft.
