@@ -1301,21 +1301,22 @@ mod tests {
     /// crowded, beats the easy opponent: over twelve bouts of fifteen seconds
     /// it lands more clean punches (one bout says little of a level: the user's
     /// word, 2026-12-01). And the hard opponent hits harder than the easy one:
-    /// over six bouts against each, three with a player who does nothing and
-    /// three with one who only jabs, it lands at least a quarter more clean
-    /// punches for each second the two are in reach. Over 48 such bouts it
-    /// lands 0.9 a second and the easy one 0.5 (2026-12-26). Counted by the
+    /// over twelve bouts against each, six with a player who does nothing and
+    /// six with one who only jabs, it lands at least a quarter more clean
+    /// punches for each second the two are in reach. Over 96 such bouts it
+    /// lands 0.9 a second and the easy one 0.6 (2026-12-27). Counted by the
     /// bout, as this judged before, a knockdown looked like weakness: a player
     /// put down after three seconds is hit no more, and the count is the rest
-    /// of the bout. Over any six bouts each a hard opponent as good as today's
-    /// passes 99.6 times in 100 and one no better than the easy one 3 to 5
-    /// times, where one more punch a bout let that one pass 25 times. On the
-    /// careful player hard need not do better than easy for now (the user's
-    /// word, 2026-12-23).
+    /// of the bout. Over any six seeds a hard opponent as good as today's
+    /// passes 99.5 times in 100 and one no better than the easy one 2 times.
+    /// Over three, as this judged until 2026-12-27, they passed 95 and 8 times,
+    /// and an unlucky three stayed unlucky: after a small change of the engine
+    /// a bout goes nearly the same way again. On the careful player hard need
+    /// not do better than easy for now (the user's word, 2026-12-23).
     #[test]
     fn a_careful_player_beats_easy_and_hard_hits_harder() {
         const CAREFUL: u32 = 12;
-        const EACH: u32 = 3;
+        const EACH: u32 = 6;
         let against = |level: Level, player: Player, bouts: u32| {
             (1..=bouts).map(move |seed| (level, player, u64::from(seed)))
         };
