@@ -3,6 +3,13 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.27 (2026-12-28)
+
+- The fighters and the boxer of the Human Physics sandbox are the same now: one body and one AI, built and improved in one place.
+- Their bellies are as firm as real ones, and they have a lung, a liver, a spleen and arteries.
+- Nothing holds their backs up from nowhere any more. More punches reach the head: 1,938 in 160 test fights, 1,370 before.
+- The opponent is as strong as before: he won 63 of 126 test bouts, 60 before.
+
 ## v0.26 (2026-12-27)
 
 - A fist that hits a head stays on it and pushes it back. Before, 8 of 100 fists went on through the head. In 320 test fights now, none of 3,026 did.

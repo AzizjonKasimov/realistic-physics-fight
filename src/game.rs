@@ -1335,14 +1335,17 @@ mod tests {
     }
 
     /// In a free fight nobody counts over a player knocked down, but the
-    /// opponent leaves room to get up: it goes back and throws nothing until
-    /// the player stands, and then fights on.
+    /// opponent leaves room to get up: it goes back out of reach and throws
+    /// nothing until the player stands, and then fights on. A player who rolls
+    /// over toward it on the way up may still come near an opponent with no more
+    /// ring behind it.
     #[test]
     fn in_a_free_fight_the_opponent_lets_the_player_get_up() {
         let mut game = short_bout(5, 0.5, easy_knockouts());
         steps(&mut game, 40);
         game.keep_fighting();
         let mut down_for = 0;
+        let mut went_off = 0.0_f64;
         let mut knockdowns = 0;
         let mut punches_after = 0;
         for _ in 0..90 * 60 {
@@ -1350,6 +1353,7 @@ mod tests {
             assert!(game.bout.count().is_none() && game.outcome().is_none());
             if game.world.fighter_fallen(LEFT) {
                 down_for += 1;
+                went_off = went_off.max(game.apart());
                 // The punch that knocked it down comes back first.
                 assert!(
                     down_for < 40 || game.world.striking_body() != Some(RIGHT),
@@ -1358,13 +1362,13 @@ mod tests {
                 if down_for == 180 {
                     knockdowns += 1;
                     assert!(
-                        game.apart() > REACH,
-                        "it stood {:.2} body heights from the player down",
+                        went_off > REACH && (game.apart() > REACH || !game.room_behind(RIGHT)),
+                        "it went off {went_off:.2} body heights from the player down, and stood {:.2}",
                         game.apart()
                     );
                 }
             } else {
-                down_for = 0;
+                (down_for, went_off) = (0, 0.0);
                 if knockdowns > 0 && game.world.striking_body() == Some(RIGHT) {
                     punches_after += 1;
                 }

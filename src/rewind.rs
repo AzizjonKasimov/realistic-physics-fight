@@ -174,8 +174,9 @@ mod tests {
     }
 
     /// Plays `seconds` of a fight on `materials` frame by frame, as the game's
-    /// loop does, and tells how each hard hit was shown. The game sees to it
-    /// that every way back comes to the same world (`Rewind::check`).
+    /// loop does, and tells how each hard hit was shown, but for one still coming
+    /// in as the time is up. The game sees to it that every way back comes to the
+    /// same world (`Rewind::check`).
     fn hard_hits(materials: rp::Materials, seed: u64, seconds: f64) -> (Vec<Shown>, u64) {
         let rules = Rules::default();
         let game = Game::against(style::ALL[0], seed, Level::Hard, rules, materials);
@@ -213,6 +214,10 @@ mod tests {
             last = now;
             ends = rp::inspect::digest(&game.world);
         });
+        // The fight may be left as the last of them still comes in.
+        if hits.last().is_some_and(|hit| last < hit.touch) {
+            hits.pop();
+        }
         (hits, ends)
     }
 
