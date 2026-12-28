@@ -3,6 +3,13 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.27.1 (2026-12-28)
+
+- On small phones held sideways, the fighters are much bigger. At the size of an iPhone SE, a fighter now fills about 92% of the game's height. Before, it was 38%.
+- There, the buttons are round, and you see the fight through them. The names, the arm bars and the referee's count stand at the two sides, no longer over the heads.
+- A very low window no longer fills the memory: in one test the game took 40 MB, before 125.
+- On large phones, on phones held upright, and in normal windows on a computer, the game looks as before. The fights are the same everywhere.
+
 ## v0.27 (2026-12-28)
 
 - The fighters and the boxer of the Human Physics sandbox are the same now: one body and one AI, built and improved in one place.
