@@ -42,6 +42,13 @@ const ROWS: usize = 8;
 const FIRST_ROW: (f64, f64) = (3.1, 0.13);
 const EACH_ROW: (f64, f64) = (0.55, 0.185);
 const SEAT: f64 = 0.27;
+/// How many seats a row has to each side of the ring's middle. The windows of
+/// PCs and phones show 26 to 53 of a row, and only one 17 times as wide as it
+/// is high would show a row's end. Until v0.27 a row had none, and a window
+/// that left the fighters next to no height, and so drew them tiny, showed
+/// thousands of its seats: 419 by 209 ran at 20 frames a second and took 125
+/// MB, where 40 are enough.
+const SEATS_A_SIDE: f64 = 120.0;
 /// How long the crowd takes to settle down after a hard hit, in seconds.
 const SETTLES_SECONDS: f64 = 1.6;
 
@@ -177,6 +184,21 @@ struct Sight {
 }
 
 impl Sight {
+    /// The hall through `view`, over a floor at `floor` in the world, in a
+    /// window `width` wide.
+    fn new(floor: f64, view: rp::View, camera: &Camera, width: f32) -> Sight {
+        let height = rp::world_frame().height;
+        Sight {
+            view,
+            floor,
+            vanishes: view.to_screen(rp::Vec2 {
+                x: SCENARIO_WIDTH * 0.5 + camera.middle * height,
+                y: floor - EYE.1 * height,
+            }),
+            width: f64::from(width),
+        }
+    }
+
     /// How much smaller what stands `deep` behind the fighters is drawn than
     /// they are.
     fn shrinks(deep: f64) -> f64 {
@@ -211,6 +233,15 @@ impl Sight {
         let middle = f64::from(self.at(0.0, 0.0, deep).x);
         (-middle / one, (self.width - middle) / one)
     }
+
+    /// The seats of a row `deep` behind the fighters that the window shows,
+    /// counted from the ring's middle.
+    fn seats(&self, deep: f64) -> std::ops::RangeInclusive<i64> {
+        let (from, to) = self.sides(deep);
+        let first = (from / SEAT - 1.0).floor().max(-SEATS_A_SIDE);
+        let last = (to / SEAT + 1.0).ceil().min(SEATS_A_SIDE);
+        first as i64..=last as i64
+    }
 }
 
 impl Arena {
@@ -228,16 +259,7 @@ impl Arena {
 
     /// Draws the hall behind the fighters, over the whole window.
     pub fn draw(&self, world: &rp::World, view: rp::View, camera: &Camera, (w, h): (f32, f32)) {
-        let height = rp::world_frame().height;
-        let sight = Sight {
-            view,
-            floor: world.floor_y(),
-            vanishes: view.to_screen(rp::Vec2 {
-                x: SCENARIO_WIDTH * 0.5 + camera.middle * height,
-                y: world.floor_y() - EYE.1 * height,
-            }),
-            width: f64::from(w),
-        };
+        let sight = Sight::new(world.floor_y(), view, camera, w);
         clear_background(rgb(HALL[0]));
         let mut shapes = Shapes::default();
         self.draw_dark(&mut shapes, &sight, (w, h));
@@ -273,13 +295,11 @@ impl Arena {
         let back = row as f64;
         let deep = FIRST_ROW.0 + EACH_ROW.0 * back;
         let up = FIRST_ROW.1 + EACH_ROW.1 * back;
-        let (from, to) = sight.sides(deep);
         let head = f64::from(sight.long(0.062, deep));
         let far = back / ROWS as f64;
         let hall = mixed(rgb(HALL[1]), rgb(HALL[0]), 0.25 + 0.6 * far);
         let shift = if row % 2 == 0 { 0.0 } else { 0.5 };
-        let seats = (from / SEAT - 1.0).floor() as i64..=(to / SEAT + 1.0).ceil() as i64;
-        for seat in seats {
+        for seat in sight.seats(deep) {
             let who = seat * 64 + row as i64;
             if drawn(who, 1) < 0.06 {
                 continue; // An empty seat.
@@ -518,5 +538,69 @@ fn draw_ropes(shapes: &mut Shapes, sight: &Sight) {
             sight.at(across, 0.83, ROPES_DEEP),
         );
         shapes.line(low, high, wide * 2.0, [mixed(pad, BLACK, 0.35), pad]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::camera::{LEAST_HALF, MOST_HALF};
+    use crate::hud::Layout;
+
+    /// However low, narrow, or wide a window is, it draws at most a few
+    /// hundred of a row's seats, wherever the camera is and pushed in or not:
+    /// what a picture draws, the game keeps the memory for as long as the page
+    /// is open. A phone's window and a PC's show no row's end.
+    #[test]
+    fn no_window_draws_more_than_a_few_hundred_seats_of_a_row() {
+        const MOST: usize = 300;
+        let floor = rp::world_frame().origin.y + rp::world_frame().height;
+        let most_of_a_row = |width: f32, height: f32, touch: bool| {
+            let layout = Layout::without_buttons(width, height, touch);
+            let mut most = 0;
+            for middle in [-1.0, 0.0, 0.4] {
+                for (half, near) in [(LEAST_HALF, 1.0), (0.62, 0.0), (MOST_HALF, 0.0)] {
+                    for push in [0.0, 1.0] {
+                        let camera = Camera {
+                            middle,
+                            half,
+                            near,
+                            push,
+                            ..Camera::default()
+                        };
+                        let sight = Sight::new(floor, layout.view(&camera), &camera, width);
+                        for row in 0..ROWS {
+                            let seats = sight.seats(FIRST_ROW.0 + EACH_ROW.0 * row as f64);
+                            most = most.max(seats.count());
+                        }
+                    }
+                }
+            }
+            most
+        };
+        for touch in [false, true] {
+            for width in [1.0, 24.0, 100.0, 320.0, 419.0, 568.0, 812.0, 1280.0, 7680.0] {
+                for height in (0..400).chain((400..2400).step_by(50)) {
+                    let seats = most_of_a_row(width, height as f32, touch);
+                    assert!(
+                        seats <= MOST,
+                        "{width}x{height}, touch {touch}: {seats} seats of a row"
+                    );
+                }
+            }
+        }
+        for (width, height, touch) in [
+            (568.0, 232.0, true),
+            (844.0, 390.0, true),
+            (390.0, 844.0, true),
+            (1920.0, 945.0, false),
+            (3440.0, 1440.0, false),
+        ] {
+            let seats = most_of_a_row(width, height, touch);
+            assert!(
+                (seats as f64) < SEATS_A_SIDE,
+                "{width}x{height}: {seats} seats, near the end of a row"
+            );
+        }
     }
 }
