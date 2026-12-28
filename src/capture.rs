@@ -4,7 +4,9 @@
 //! (`rp::window`), saves the picture as a PNG, and exits. Native only.
 //!
 //! ```text
-//! --size WXH        window size (default 1280x720)
+//! --size WXH[,WXH]  window size (default 1280x720); of several, each picture
+//!                   is saved at every one, as OUT-WXH.png: a window only
+//!                   changes how the fight is drawn, so one play shows them all
 //! --script SPEC     the players' moves, steps separated by `:` (below)
 //! --gesture SPEC    both fighters' moves as the engine writes and films
 //!                   them (below), in place of a script; @FILE reads it
@@ -137,6 +139,8 @@ pub struct Request {
     floor: Option<f32>,
     /// Where the game's sound for the play goes (`--sound`).
     sound: Option<PathBuf>,
+    /// The window sizes each picture is saved at (`--size`).
+    sizes: Vec<(i32, i32)>,
 }
 
 /// One step of a capture's script.
@@ -155,15 +159,32 @@ enum Step {
 /// Hz screen.
 const LIVE_FRAME: f64 = 1.0 / 60.0;
 
-/// The window size `--size` asks for, if any.
+/// The window size `--size` asks for, if any: the first of several.
 pub fn window_size() -> Option<(i32, i32)> {
     let args: Vec<String> = env::args().collect();
     if !args.iter().any(|arg| arg == "--capture") {
         return None;
     }
-    let size = value(&args, "--size")?;
-    let (w, h) = size.split_once('x')?;
-    Some((w.parse().ok()?, h.parse().ok()?))
+    sizes(&args).first().copied()
+}
+
+/// Every window size `--size` asks for.
+fn sizes(args: &[String]) -> Vec<(i32, i32)> {
+    let Some(sizes) = value(args, "--size") else {
+        return Vec::new();
+    };
+    let read = |size: &str| {
+        let (w, h) = size.trim().split_once('x')?;
+        Some((w.parse().ok()?, h.parse().ok()?))
+    };
+    sizes
+        .split(',')
+        .map(|size| {
+            read(size).unwrap_or_else(|| {
+                fail(&format!("--size wants WIDTHxHEIGHT, not `{size}`"));
+            })
+        })
+        .collect()
 }
 
 /// The capture the command line asks for, if it asks for one.
@@ -280,6 +301,7 @@ pub fn request() -> Option<Request> {
         parts,
         floor,
         sound: value(&args, "--sound").map(PathBuf::from),
+        sizes: sizes(&args),
     })
 }
 
@@ -711,14 +733,43 @@ async fn film(
     game.restore();
 }
 
-/// Draws the game as it is and saves the screen; `step` names a frame saved
-/// on the way.
+/// Draws the game as it is and saves the screen, at each size asked for;
+/// `step` names a frame saved on the way.
 async fn save(game: &Game, request: &Request, held: &[Button], step: Option<usize>) {
+    if request.sizes.len() < 2 {
+        save_as(game, request, held, step_path(&request.path, step)).await;
+        return;
+    }
+    for &(width, height) in &request.sizes {
+        resize(width, height).await;
+        let path = sized_path(&request.path, width, height);
+        save_as(game, request, held, step_path(&path, step)).await;
+    }
+}
+
+/// Makes the window `width` by `height`, which takes a frame or two.
+async fn resize(width: i32, height: i32) {
+    let wanted = (width as f32, height as f32);
+    for _ in 0..60 {
+        if (screen_width(), screen_height()) == wanted {
+            return;
+        }
+        request_new_screen_size(wanted.0, wanted.1);
+        next_frame().await;
+    }
+    fail(&format!(
+        "the window did not become {width}x{height}: it is {}x{}",
+        screen_width(),
+        screen_height()
+    ));
+}
+
+/// Draws the game as it is and saves the screen as `path`.
+async fn save_as(game: &Game, request: &Request, held: &[Button], path: PathBuf) {
     let layout = layout(request);
     hud::draw_parts(game, &layout, held, request.parts);
     next_frame().await;
     hud::draw_parts(game, &layout, held, request.parts);
-    let path = step_path(&request.path, step);
     // Each bone showing through unbroken skin, and where on the screen.
     let view = layout.view(&game.camera);
     for bare in realistic_physics::inspect::bare_bones(&game.world) {
@@ -782,6 +833,12 @@ fn moves_between(before: &realistic_physics::Doing, now: &realistic_physics::Doi
         moves.push(how.to_string());
     }
     moves
+}
+
+/// OUT-568x232.png, for one of several window sizes.
+fn sized_path(path: &Path, width: i32, height: i32) -> PathBuf {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    path.with_file_name(format!("{stem}-{width}x{height}.png"))
 }
 
 /// OUT.png, or OUT-0012.png for a frame saved on the way.
