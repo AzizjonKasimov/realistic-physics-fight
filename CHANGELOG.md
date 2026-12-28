@@ -3,6 +3,12 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.27.2 (2026-12-28)
+
+- The pause before the first fight is about half as long.
+- A fighter's head weighs on his neck, as a real one does. Before, forces left over from building his body held it up, so it weighed nothing.
+- The fights are as before. In 63 test bouts a fighter went down in 55, as before, and the opponent won 38, before 39.
+
 ## v0.27.1 (2026-12-28)
 
 - On small phones held sideways, the fighters are much bigger. At the size of an iPhone SE, a fighter now fills about 92% of the game's height. Before, it was 38%.
