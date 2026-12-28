@@ -160,6 +160,8 @@ pub fn extent(world: &rp::World) -> (f64, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use macroquad::math::vec2;
+
     use crate::controls::Act;
     use crate::game::Game;
     use crate::hud::Layout;
@@ -186,15 +188,19 @@ mod tests {
     }
 
     /// Wherever the fighters go, both their heads, trunks, and arms stay on
-    /// the screen, on a phone held upright, one held sideways, and a PC: the
-    /// left one steps back to the ring's edge and comes in again, each step
-    /// pressed once the one before is done.
+    /// the screen, on a phone held upright, large and small ones held sideways,
+    /// and a PC, and no button lies over the head of one on its feet: the left
+    /// one steps back to the ring's edge and comes in again, each step pressed
+    /// once the one before is done.
     #[test]
     fn both_fighters_stay_on_the_screen() {
         let mut game = Game::new(1, crate::opponent::Level::Normal);
         let screens = [
             (390.0, 844.0, true),
             (844.0, 390.0, true),
+            (667.0, 331.0, true),
+            (640.0, 280.0, true),
+            (568.0, 232.0, true),
             (1920.0, 945.0, false),
         ];
         let mut furthest = 0.0_f64;
@@ -221,6 +227,14 @@ mod tests {
                                 && (0.0..=f64::from(height)).contains(&at.y),
                             "step {step}: a {:?} of fighter {} is drawn at {at:?}, off the {width}x{height} screen",
                             bone.part,
+                            bone.body
+                        );
+                        let under = layout.button_at(vec2(at.x as f32, at.y as f32));
+                        assert!(
+                            bone.part != BonePart::Skull
+                                || under.is_none()
+                                || game.world.fighter_fallen(bone.body as usize),
+                            "step {step}: {under:?} lies over the head of fighter {} on the {width}x{height} screen",
                             bone.body
                         );
                     }

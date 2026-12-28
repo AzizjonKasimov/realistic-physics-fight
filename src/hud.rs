@@ -12,7 +12,10 @@
 //! drawn by the engine (`rp::draw`), as large as the camera has them
 //! (`camera.rs`): on a wide window down to its lower edge, between their
 //! buttons at its two sides, and on a phone held upright, whose buttons fill
-//! its width, above them.
+//! its width, above them. A low window, as a small phone's held sideways, has
+//! no room for either: there the buttons are round and let the fight behind
+//! them show, and the tags stand at the window's sides, so that the fighters
+//! get nearly all of its height (`Stand`).
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -54,6 +57,28 @@ const FIGHTER_SIDE_MARGIN: f64 = 12.0;
 const OPEN_BETWEEN: f32 = 0.38;
 /// How far above that edge they stand, as a share of the window's height.
 const FLOOR_SHOWN: f32 = 0.035;
+/// The least of a window's height that has to be left over the fighter's
+/// buttons for the fighters to stand there. Where less is, and the buttons
+/// leave no room between them either, the window is low.
+const LEAST_OVER: f32 = 0.5;
+/// How far down a window the fighters' heads begin at most, as a share of its
+/// height: in one hardly higher than the top row they stand behind the row
+/// rather than get no height at all.
+const LOWEST_HEADS: f32 = 0.36;
+/// A low window's round buttons: how large they are across as a share of the
+/// window's height, and at most of its width; and the least and the most in
+/// pixels. The least is over the 44 a finger needs, and on the smallest phones
+/// they are 60: the 9.6 mm a thumb needs to hit targets one after another as
+/// well as larger ones (Parhi, Karlson and Bederson, 2006).
+const ROUND_SHARE: (f32, f32) = (0.26, 0.15);
+const ROUND_ACROSS: (f32, f32) = (52.0, 84.0);
+/// The room between two of them and at the window's sides, and over the
+/// window's lower edge.
+const ROUND_GAP_BESIDE: f32 = 14.0;
+const ROUND_GAP_UNDER: f32 = 10.0;
+/// How opaque a round button's back and its rim are.
+const ROUND_BACK: f32 = 0.36;
+const ROUND_RIM: f32 = 0.80;
 /// How much larger the camera's push on a hard hit draws the fighters, and
 /// how far down the window it holds the struck head.
 const PUSHED: f64 = 1.75;
@@ -71,12 +96,19 @@ const CARD_PAD: Vec2 = vec2(26.0, 12.0);
 /// least for a touch target), with the room over them.
 const ENDING_WIDTH: f32 = 360.0;
 const ENDING_TEXT: [f32; 3] = [34.0, 18.0, 16.0];
+/// In a low window its first two lines are one, so that it leaves the faces
+/// free, or a fighter on the floor; and the least it is wide there.
+const LOW_ENDING_TEXT: [f32; 2] = [18.0, 15.0];
+const LOW_ENDING_WIDTH: f32 = 246.0;
 const CHOICE_HEIGHT: f32 = 44.0;
 const CHOICE_GAP: f32 = 12.0;
 /// The ink of the words on a button filled with the accent colour.
 const ON_ACCENT: Color = Color::new(0.10, 0.07, 0.02, 1.0);
 /// Every size the HUD writes text at.
 pub const TEXT_SIZES: [f32; 10] = [13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 20.0, 28.0, 34.0, 52.0];
+
+/// Where a row under the top row begins.
+const SECOND_ROW: f32 = MARGIN + CHIP_HEIGHT + 6.0;
 
 /// Two lines of a window `height` tall: under the top row of buttons, which
 /// the fighters' heads stay under, and over the fighter's buttons.
@@ -87,15 +119,59 @@ fn fighters_between(height: f32, touch: bool) -> (f32, f32) {
     )
 }
 
-/// The line the fighters stand on in a window `width` by `height`, with the
-/// fighter's `buttons` under the line `bottom`: near the window's lower edge
-/// where the buttons leave room between them, and otherwise `bottom`.
-fn floor_line(width: f32, height: f32, bottom: f32, buttons: &[(Button, Rect)]) -> f32 {
-    let (from, to) = between_buttons(width, buttons);
-    if to - from >= OPEN_BETWEEN * width {
-        height * (1.0 - FLOOR_SHOWN)
-    } else {
-        bottom
+/// Where the fighters stand in a window, and their buttons.
+struct Stand {
+    /// The window is low (`LEAST_OVER`).
+    low: bool,
+    /// The lines `Layout` has.
+    top: f32,
+    bottom: f32,
+    floor: f32,
+    /// The room between the fighter's two groups of buttons, from where to
+    /// where, if the fighters stand there.
+    between: Option<(f32, f32)>,
+    buttons: Vec<(Button, Rect)>,
+}
+
+impl Stand {
+    /// Where the fighters stand in a window `width` by `height`: down at its
+    /// lower edge where their buttons leave room between them; otherwise over
+    /// the buttons, as on a phone held upright; and in a low window, which has
+    /// room for neither, down at its lower edge too, behind smaller buttons
+    /// that let them show.
+    ///
+    /// Until v0.27 they stood over the buttons there as well, in what was left
+    /// of the height: 62 pixels on a phone of 640 by 280, and none at all under
+    /// 218. Every phone less than 813 pixels long had that: the two such sizes
+    /// among the six most common, 360 by 800 and 360 by 780, are 12 of 100
+    /// phones (StatCounter, November 2026).
+    fn new(width: f32, height: f32, touch: bool) -> Stand {
+        let (top, bottom) = fighters_between(height, touch);
+        let buttons = fighter_buttons(width, bottom, touch);
+        let edge = height * (1.0 - FLOOR_SHOWN);
+        let between = between_buttons(width, &buttons);
+        let open = between.1 - between.0 >= OPEN_BETWEEN * width;
+        let low = !open && bottom - top < LEAST_OVER * height;
+        let highest = LOWEST_HEADS * height;
+        if low {
+            let buttons = round_buttons(width, height);
+            return Stand {
+                low,
+                top: SECOND_ROW.min(highest),
+                bottom: height - round_across(width, height) - 2.0 * ROUND_GAP_UNDER,
+                floor: edge,
+                between: Some(between_buttons(width, &buttons)),
+                buttons,
+            };
+        }
+        Stand {
+            low,
+            top: top.min(highest),
+            bottom,
+            floor: if open { edge } else { bottom },
+            between: open.then_some(between),
+            buttons,
+        }
     }
 }
 
@@ -142,6 +218,11 @@ pub struct Layout {
     pub touch: bool,
     /// The window is too narrow for the buttons' longer labels.
     pub narrow: bool,
+    /// The window is low: the fighter's buttons are round and let the fight
+    /// behind them show, and the tags stand at the window's sides (`Stand`).
+    pub low: bool,
+    /// The room between the fighter's two groups of buttons (`open_between`).
+    between: Option<(f32, f32)>,
     pub prompts: Prompts,
 }
 
@@ -179,20 +260,31 @@ impl Layout {
             buttons.push((button, Rect::new(x, MARGIN, w, CHIP_HEIGHT)));
             x -= 6.0;
         }
-        let (top, bottom) = fighters_between(height, touch);
-        let moves = fighter_buttons(width, bottom, touch);
-        let floor = floor_line(width, height, bottom, &moves);
-        buttons.extend(moves);
+        let mut layout = Layout::of_moves(width, height, touch);
+        buttons.append(&mut layout.buttons);
+        Layout {
+            buttons,
+            narrow,
+            prompts,
+            ..layout
+        }
+    }
+
+    /// The layout with only the fighter's own buttons.
+    fn of_moves(width: f32, height: f32, touch: bool) -> Layout {
+        let stand = Stand::new(width, height, touch);
         Layout {
             width,
             height,
-            top,
-            bottom,
-            floor,
-            buttons,
+            top: stand.top,
+            bottom: stand.bottom,
+            floor: stand.floor,
+            buttons: stand.buttons,
             touch,
-            narrow,
-            prompts,
+            narrow: width < NARROW_WIDTH,
+            low: stand.low,
+            between: stand.between,
+            prompts: Prompts::default(),
         }
     }
 
@@ -201,19 +293,7 @@ impl Layout {
     /// and their buttons stand.
     #[cfg(test)]
     pub fn without_buttons(width: f32, height: f32, touch: bool) -> Layout {
-        let (top, bottom) = fighters_between(height, touch);
-        let buttons = fighter_buttons(width, bottom, touch);
-        Layout {
-            width,
-            height,
-            top,
-            bottom,
-            floor: floor_line(width, height, bottom, &buttons),
-            buttons,
-            touch,
-            narrow: width < NARROW_WIDTH,
-            prompts: Prompts::default(),
-        }
+        Layout::of_moves(width, height, touch)
     }
 
     /// The same layout with the two buttons of the card that ends a fight as
@@ -223,9 +303,12 @@ impl Layout {
         self.with_choices_under(under, outcome)
     }
 
-    /// `with_choices` for a card that stands no higher than `under`.
+    /// `with_choices` for a card that stands no higher than `under`. A button
+    /// the card lies over is gone while it stands, or it would take the card's
+    /// finger.
     fn with_choices_under(mut self, under: f32, outcome: Outcome) -> Layout {
-        let (_, choices) = self.ending(under, outcome);
+        let (card, choices) = self.ending(under, outcome);
+        self.buttons.retain(|(_, rect)| !rect.overlaps(&card));
         self.buttons.extend(choices);
         self
     }
@@ -233,25 +316,35 @@ impl Layout {
     /// The room between the fighter's two groups of buttons, from where to
     /// where, if the fighters stand there, down at the window's lower edge.
     fn open_between(&self) -> Option<(f32, f32)> {
-        let between = between_buttons(self.width, &self.buttons);
-        (self.floor > self.bottom).then_some(between)
+        self.between.filter(|_| self.floor > self.bottom)
     }
 
     /// Where the card that ends a fight as `outcome` stands, and its two
     /// buttons: after a decision, with both fighters on their feet, over
     /// their legs between the fighter's buttons where there is room, clear of
     /// their faces, and otherwise under the line `under`, clear of one lying
-    /// on the floor. It stands in one place however the camera follows the
+    /// on the floor; in a low window no wider than between the buttons either
+    /// way. It stands in one place however the camera follows the
     /// fighters meanwhile: a button that moved would be missed.
     fn ending(&self, under: f32, outcome: Outcome) -> (Rect, [(Button, Rect); 2]) {
-        let tall = 2.0 * CARD_PAD.y + lines_tall(&ENDING_TEXT) + CHOICE_GAP + CHOICE_HEIGHT;
+        let text = if self.low {
+            &LOW_ENDING_TEXT[..]
+        } else {
+            &ENDING_TEXT[..]
+        };
+        let tall = 2.0 * CARD_PAD.y + lines_tall(text) + CHOICE_GAP + CHOICE_HEIGHT;
         let standing = matches!(outcome, Outcome::Decision { .. });
-        let (wide, y) = match self.open_between().filter(|_| standing) {
-            Some((from, to)) => (
-                ENDING_WIDTH.min(to - from - 2.0 * BUTTON_GAP),
-                self.height - MARGIN - tall,
-            ),
-            None => (ENDING_WIDTH.min(self.width - 2.0 * MARGIN), under),
+        let between = self.open_between();
+        let room = match between.filter(|_| standing || self.low) {
+            Some((from, to)) if self.low => (to - from - 2.0 * BUTTON_GAP).max(LOW_ENDING_WIDTH),
+            Some((from, to)) => to - from - 2.0 * BUTTON_GAP,
+            None => self.width - 2.0 * MARGIN,
+        };
+        let wide = ENDING_WIDTH.min(room);
+        let y = if standing && between.is_some() {
+            self.height - MARGIN - tall
+        } else {
+            under
         };
         let card = Rect::new((self.width - wide) * 0.5, y, wide, tall);
         let each = (wide - 2.0 * CARD_PAD.y - BUTTON_GAP) * 0.5;
@@ -353,6 +446,38 @@ fn fighter_buttons(width: f32, bottom: f32, touch: bool) -> Vec<(Button, Rect)> 
         button(Act::Jab, right - next),
         button(Act::Cross, right),
     ]
+}
+
+/// How large a low window's round buttons are across.
+fn round_across(width: f32, height: f32) -> f32 {
+    let (of_height, of_width) = ROUND_SHARE;
+    let (least, most) = ROUND_ACROSS;
+    (of_height * height)
+        .min(of_width * width)
+        .clamp(least, most)
+}
+
+/// The left fighter's buttons in a low window `width` by `height`, in the
+/// order they always stand: round ones in its two lower corners. A finger is
+/// taken all round each, to a pixel short of the next one's half of the room
+/// between them, and down to the window's edge.
+fn round_buttons(width: f32, height: f32) -> Vec<(Button, Rect)> {
+    let across = round_across(width, height);
+    let next = across + ROUND_GAP_BESIDE;
+    let tall = across + 2.0 * ROUND_GAP_UNDER;
+    let side = 0.5 * ROUND_GAP_BESIDE;
+    let right = width - side - next;
+    [
+        (Act::StepOut, side),
+        (Act::StepIn, side + next),
+        (Act::Jab, right - next),
+        (Act::Cross, right),
+    ]
+    .map(|(act, x)| {
+        let place = Rect::new(x + 0.5, height - tall, next - 1.0, tall);
+        (Button::Act(LEFT, act), place)
+    })
+    .to_vec()
 }
 
 /// The parts of the screen around the fight, each of which a capture can
@@ -475,7 +600,7 @@ pub fn draw_parts(game: &Game, layout: &Layout, held: &[Button], parts: Parts) {
     let carded = parts.cards && (resting.is_some() || count.is_some() || outcome.is_some());
     // Nor do the tags stand in a close-up's way.
     if parts.tags && !carded && game.camera.push < 0.2 {
-        draw_tags(game, view, &palette);
+        draw_tags(game, layout, view, &palette);
     }
     if parts.title {
         draw_title(layout, &palette);
@@ -555,9 +680,13 @@ fn draw_introduction(game: &Game, layout: &Layout, palette: &Palette) {
     };
     let back = with_alpha(palette.hud_back, 0.82 * shown);
     let clear = with_alpha(palette.hud_back, 0.0);
-    // A band that fades out toward the window's sides.
+    // A band that fades out toward the window's sides, or in a low window
+    // toward the buttons.
     let middle = layout.width * 0.5;
-    let wide = (layout.width * 0.5).min(420.0);
+    let wide = match layout.open_between().filter(|_| layout.low) {
+        Some((from, to)) => 0.5 * (to - from),
+        None => (layout.width * 0.5).min(420.0),
+    };
     for (from, to) in [(middle - wide, middle), (middle + wide, middle)] {
         crate::arena::draw_fading([vec2(from, y), vec2(to, y)], tall, [clear, back]);
     }
@@ -651,14 +780,24 @@ fn draw_ending(
             ("DECISION", winner(fighter), detail)
         }
     };
-    let [title_size, result_size, detail_size] = ENDING_TEXT;
-    let lines = [
-        (title, title_size, palette.tool_accent),
-        (result.as_str(), result_size, palette.hud_text),
-        (detail.as_str(), detail_size, palette.hud_text),
-    ];
     let (card, choices) = layout.ending(under_the_round(layout), outcome);
-    draw_card_at(card, &lines, shown, 0.92, palette);
+    let both = format!("{title}: {result}");
+    if layout.low {
+        let [title_size, detail_size] = LOW_ENDING_TEXT;
+        let lines = [
+            (both.as_str(), title_size, palette.tool_accent),
+            (detail.as_str(), detail_size, palette.hud_text),
+        ];
+        draw_card_at(card, &lines, shown, 0.92, palette);
+    } else {
+        let [title_size, result_size, detail_size] = ENDING_TEXT;
+        let lines = [
+            (title, title_size, palette.tool_accent),
+            (result.as_str(), result_size, palette.hud_text),
+            (detail.as_str(), detail_size, palette.hud_text),
+        ];
+        draw_card_at(card, &lines, shown, 0.92, palette);
+    }
     for (button, rect) in choices {
         let pressed = held.contains(&button);
         draw_choice(layout, button, rect, pressed, shown, palette);
@@ -874,7 +1013,10 @@ fn cache_letters() {
 /// What stands at the top left, as `title_forms` has it: `fullest_title`
 /// picks how much of it.
 fn draw_title(layout: &Layout, palette: &Palette) {
-    let (title, engine) = &title_forms()[shown_title(layout)];
+    let Some(shown) = shown_title(layout) else {
+        return;
+    };
+    let (title, engine) = &title_forms()[shown];
     let w = chip_width_at(title, 17.0);
     draw_chip(MARGIN, MARGIN, w, title, palette.tool_accent, palette, 17.0);
     if let Some(engine) = engine {
@@ -903,10 +1045,15 @@ fn title_forms() -> [(String, Option<String>); 3] {
     ]
 }
 
-/// Which of `title_forms` this window has room for.
-fn shown_title(layout: &Layout) -> usize {
+/// Which of `title_forms` this window has room for. A low window shows none
+/// rather than push the round's chip under the top row, over the fighters'
+/// heads.
+fn shown_title(layout: &Layout) -> Option<usize> {
     let ends = title_forms().map(|form| title_form_end(&form));
-    fullest_title(ends, round_width(), top_buttons_start(layout))
+    let (round, buttons) = (round_width(), top_buttons_start(layout));
+    let shown = fullest_title(ends, round, buttons);
+    let beside = ends[shown] + round + 2.0 * ROUND_GAP <= buttons;
+    (beside || !layout.low).then_some(shown)
 }
 
 /// The fullest title, of forms that end at `ends`, that leaves the round's
@@ -932,7 +1079,7 @@ fn title_form_end((title, engine): &(String, Option<String>)) -> f32 {
 
 /// Where the title's chips end along the top.
 fn title_end(layout: &Layout) -> f32 {
-    title_form_end(&title_forms()[shown_title(layout)])
+    shown_title(layout).map_or(0.0, |shown| title_form_end(&title_forms()[shown]))
 }
 
 /// Where the buttons along the top begin, from the left.
@@ -972,7 +1119,7 @@ fn round_chip(layout: &Layout) -> Rect {
         Rect::new(x, MARGIN, w, CHIP_HEIGHT)
     } else {
         let x = (layout.width - w) * 0.5;
-        Rect::new(x, MARGIN + CHIP_HEIGHT + 6.0, w, CHIP_HEIGHT)
+        Rect::new(x, SECOND_ROW, w, CHIP_HEIGHT)
     }
 }
 
@@ -1030,6 +1177,11 @@ fn draw_round(game: &Game, layout: &Layout, palette: &Palette) {
 /// between two tags.
 const TAG_HEIGHT: f32 = 24.0;
 const TAG_GAP: f32 = 6.0;
+/// In a low window, the least a tag is wide, and how far it is at most from the
+/// left one's left side to the right one's right side: on a long phone they
+/// stand clear of the camera in its end, 44 pixels deep on an iPhone.
+const LOW_TAG_WIDTH: f32 = 96.0;
+const LOW_TAGS_ACROSS: f32 = 648.0;
 
 /// A tag over a fighter's head, where it is drawn, and how much strength
 /// the fighter's arms have left, from 1 fresh down.
@@ -1065,19 +1217,30 @@ fn tag_name(game: &Game, fighter: usize) -> &str {
 /// weaker when both were fresh (the user's report, 2026-11-27). Over two
 /// fighters standing close, as on a phone where they are drawn small, the
 /// two tags would overlap: each moves aside by half as much as they would.
-fn draw_tags(game: &Game, view: rp::View, palette: &Palette) {
+///
+/// In a low window they stand still under the top row instead, each on its
+/// fighter's side, as fighting games on phones have them: over the heads they
+/// would take a sixth of its height.
+fn draw_tags(game: &Game, layout: &Layout, view: rp::View, palette: &Palette) {
     let size = 16.0;
     let w = [LEFT, RIGHT]
         .map(|fighter| measure_text(tag_name(game, fighter), None, size as u16, 1.0).width)
         .into_iter()
         .fold(0.0, f32::max)
         + 18.0;
+    let w = if layout.low { w.max(LOW_TAG_WIDTH) } else { w };
     let mut tags: Vec<Tag> = Vec::new();
     for fighter in [LEFT, RIGHT] {
         let Some(top) = head_top(&game.world, fighter) else {
             continue;
         };
         let at = view.to_screen(top);
+        let (x, y) = if layout.low {
+            low_tag_place(layout, fighter, w)
+        } else {
+            let tall = TAG_HEIGHT + STAMINA_GAP + STAMINA_HEIGHT;
+            (at.x as f32 - w * 0.5, at.y as f32 - tall - 10.0)
+        };
         let stamina = game
             .world
             .fighter_stamina(fighter)
@@ -1085,8 +1248,8 @@ fn draw_tags(game: &Game, view: rp::View, palette: &Palette) {
         tags.push(Tag {
             text: tag_name(game, fighter).to_string(),
             accent: colour_of(game, fighter),
-            x: at.x as f32 - w * 0.5,
-            y: at.y as f32 - TAG_HEIGHT - STAMINA_GAP - STAMINA_HEIGHT - 10.0,
+            x,
+            y,
             w,
             stamina,
         });
@@ -1121,6 +1284,18 @@ fn draw_tags(game: &Game, view: rp::View, palette: &Palette) {
         );
         draw_rectangle_lines(tag.x, bar_y, tag.w, STAMINA_HEIGHT, 1.0, palette.hud_border);
     }
+}
+
+/// Where `fighter`'s tag, `w` wide, stands in a low window.
+fn low_tag_place(layout: &Layout, fighter: usize, w: f32) -> (f32, f32) {
+    let across = LOW_TAGS_ACROSS.min(layout.width - 2.0 * MARGIN);
+    let left = (layout.width - across) * 0.5;
+    let x = if fighter == LEFT {
+        left
+    } else {
+        left + across - w
+    };
+    (x, under_the_round(layout))
 }
 
 /// The top of `fighter`'s head in the world: its skull's highest end, out
@@ -1222,6 +1397,10 @@ fn draw_button(
             return;
         }
     };
+    if layout.low {
+        draw_round_button(layout, button, rect, held, accent, palette);
+        return;
+    }
     let (title, key, toward) = fighter_label(button, layout.narrow);
     // Held down, a button lights up in its own colour.
     let fill = if held {
@@ -1298,6 +1477,67 @@ fn draw_button(
             small,
             palette.hud_text,
         );
+    }
+}
+
+/// One of a low window's round buttons, in the middle of the `rect` that takes
+/// its finger. From the top down it shows, for a step, an arrow the way the
+/// fighter goes, the move's name, and the controller's button that makes it
+/// while the player uses one, else the key, except on a touch screen.
+fn draw_round_button(
+    layout: &Layout,
+    button: Button,
+    rect: Rect,
+    held: bool,
+    accent: Color,
+    palette: &Palette,
+) {
+    /// Straight edges round it: smooth at a phone's three pixels to one.
+    const SIDES: u8 = 48;
+    const SIZE: f32 = 14.0;
+    const ARROW: f32 = 11.0;
+    const KEY_ROOM: f32 = 20.0;
+    let (title, key, toward) = fighter_label(button, true);
+    let radius = 0.5 * round_across(layout.width, layout.height);
+    let at = rect.center();
+    let back = if held {
+        with_alpha(accent, 0.5)
+    } else {
+        with_alpha(palette.hud_back, ROUND_BACK)
+    };
+    draw_poly(at.x, at.y, SIDES, radius, 0.0, back);
+    let rim = with_alpha(accent, ROUND_RIM);
+    draw_poly_lines(at.x, at.y, SIDES, radius - 2.0, 0.0, 2.0, rim);
+    let glyph = layout
+        .prompts
+        .left
+        .and_then(|kind| fighter_glyph(button, kind));
+    let shows_key = glyph.is_none() && !layout.touch;
+    let arrow_room = if toward.is_some() { ARROW + 5.0 } else { 0.0 };
+    let key_room = if glyph.is_some() || shows_key {
+        KEY_ROOM
+    } else {
+        0.0
+    };
+    let mut y = at.y - 0.5 * (arrow_room + SIZE + key_room);
+    if let Some(toward) = toward {
+        // Only the left fighter has buttons: toward the other is to the right.
+        let x = at.x - 0.5 * ARROW;
+        draw_arrow(x, y + 0.5 * ARROW, ARROW, toward, palette.hud_text);
+    }
+    y += arrow_room;
+    let measure = |text: &str| measure_text(text, None, SIZE as u16, 1.0).width;
+    let x = at.x - 0.5 * measure(title);
+    draw_text(title, x, y + 0.82 * SIZE, SIZE, palette.hud_text);
+    y += SIZE;
+    if let Some(glyph) = glyph {
+        glyph.draw(at.x, y + 0.6 * KEY_ROOM, glyphs::SIZE, palette);
+    } else if shows_key {
+        let wide = measure(key) + 12.0;
+        let cap = Rect::new(at.x - 0.5 * wide, y + 4.0, wide, KEY_ROOM - 4.0);
+        draw_rectangle_lines(cap.x, cap.y, cap.w, cap.h, 1.0, palette.hud_muted);
+        let baseline = cap.center().y + 0.3 * SIZE;
+        draw_text(key, cap.x + 6.0, baseline, SIZE, palette.hud_text);
     }
 }
 
@@ -1490,12 +1730,156 @@ mod tests {
         }
     }
 
-    const WINDOWS: [(f32, f32, bool); 4] = [
+    const WINDOWS: [(f32, f32, bool); 9] = [
         (1280.0, 720.0, false),
         (800.0, 600.0, false),
         (390.0, 844.0, true),
         (844.0, 390.0, true),
+        LOW[0],
+        LOW[1],
+        LOW[2],
+        LOW[3],
+        LOW[4],
     ];
+    /// Phones held sideways with their browser's bars on: the smallest iPhones,
+    /// a small Android one, the iPhone SE, a common Android one, and the iPhone
+    /// mini.
+    const LOW: [(f32, f32, bool); 5] = [
+        (568.0, 232.0, true),
+        (640.0, 280.0, true),
+        (667.0, 331.0, true),
+        (800.0, 290.0, true),
+        (812.0, 325.0, true),
+    ];
+
+    /// On a phone held sideways too narrow for the wide buttons, the fighters
+    /// get at least three quarters of the window's height, standing, and nearly
+    /// all of it near; their heads and fists stand clear over the buttons,
+    /// which are large enough for a finger, the circle that is drawn too. The
+    /// same before its first touch, and with the browser's bars gone. Until
+    /// v0.27 the fighters got 6 to 34 hundredths of the height.
+    #[test]
+    fn a_low_window_gives_the_fighters_its_height() {
+        let bars_gone = LOW.map(|(width, height, touch)| (width, height + 50.0, touch));
+        let before_a_touch = LOW.map(|(width, height, _)| (width, height, false));
+        for (width, height, touch) in [LOW, bars_gone, before_a_touch].concat() {
+            let at = format!("{width}x{height}, touch {touch}");
+            let layout = Layout::without_buttons(width, height, touch);
+            assert!(layout.low, "{at} is not low");
+            let share = |half: f64, near: f64| {
+                layout.fighters_frame(&camera(half, near)).height / f64::from(height)
+            };
+            let apart = share(MOST_HALF, 0.0);
+            assert!(apart >= 0.75, "{at}: {apart:.2} of it, far apart");
+            let trading = share(LEAST_HALF, 1.0);
+            assert!(trading >= 0.95, "{at}: {trading:.2} of it, trading");
+            // Head, chest, and a guard's elbows end above two fifths of a
+            // fighter.
+            let near = layout.fighters_frame(&camera(LEAST_HALF, 1.0));
+            let elbows = near.origin.y + 0.4 * near.height;
+            let across = round_across(width, height);
+            for &(button, rect) in &layout.buttons {
+                assert!(
+                    across >= 44.0 && rect.w >= across && rect.h >= across,
+                    "{at}: {button:?} is small, {across} across in {rect:?}"
+                );
+                assert!(
+                    f64::from(rect.y) > elbows,
+                    "{at}: {button:?} at {rect:?} lies over a guard down to {elbows:.0}"
+                );
+            }
+        }
+    }
+
+    /// A window with room for the fighters keeps the layout it had before low
+    /// ones got their own: the same boxes in the same places, the fighters on
+    /// the same line. Where the fighters stand and the height they get, then
+    /// the first button's place and size.
+    #[test]
+    fn a_window_with_room_keeps_its_layout() {
+        for (width, height, touch, floor, top, first) in [
+            (
+                844.0,
+                390.0,
+                true,
+                376.35,
+                84.0,
+                (10.0, 266.0, 118.0, 114.0),
+            ),
+            (
+                932.0,
+                330.0,
+                true,
+                318.45,
+                84.0,
+                (10.0, 206.0, 118.0, 114.0),
+            ),
+            (390.0, 844.0, true, 710.0, 84.0, (10.0, 720.0, 85.5, 114.0)),
+            (
+                800.0,
+                600.0,
+                false,
+                474.0,
+                84.0,
+                (10.0, 484.0, 118.0, 106.0),
+            ),
+            (
+                1280.0,
+                720.0,
+                false,
+                694.8,
+                84.0,
+                (10.0, 604.0, 118.0, 106.0),
+            ),
+            (
+                1920.0,
+                945.0,
+                false,
+                911.925,
+                84.0,
+                (10.0, 829.0, 118.0, 106.0),
+            ),
+        ] {
+            let layout = Layout::without_buttons(width, height, touch);
+            let (button, rect) = layout.buttons[0];
+            let (x, y, w, h) = first;
+            let close = |a: f32, b: f32| (a - b).abs() < 0.01;
+            assert!(
+                !layout.low
+                    && close(layout.floor, floor)
+                    && close(layout.top, top)
+                    && button == Button::Act(LEFT, Act::StepOut)
+                    && close(rect.x, x)
+                    && close(rect.y, y)
+                    && close(rect.w, w)
+                    && close(rect.h, h),
+                "{width}x{height}: {layout:?}"
+            );
+        }
+    }
+
+    /// However low a window is, the fighters keep half of its height or as much
+    /// as its width allows, so that nothing behind them is drawn without end
+    /// (`arena.rs`).
+    #[test]
+    fn no_window_leaves_the_fighters_no_height() {
+        for touch in [false, true] {
+            for width in [320.0, 419.0, 568.0, 812.0, 844.0, 1280.0, 3840.0] {
+                for height in 1..=1200 {
+                    let layout = Layout::without_buttons(width, height as f32, touch);
+                    let camera = Camera::default();
+                    let frame = layout.fighters_frame(&camera);
+                    let room = f64::from(width) - 2.0 * FIGHTER_SIDE_MARGIN;
+                    let fits = (0.5 * f64::from(height)).min(room / (2.0 * camera.half));
+                    assert!(
+                        frame.height >= fits - 1.0e-6,
+                        "{width}x{height}, touch {touch}: {:.1} of {fits:.1}",
+                        frame.height
+                    );
+                }
+            }
+        }
+    }
 
     /// The title gives way to the round's chip: first the engine's version
     /// goes, then the game's, and the name always stays.
@@ -1567,7 +1951,14 @@ mod tests {
                 round: 1,
             },
         ];
-        for (width, height, touch) in WINDOWS.into_iter().chain([(320.0, 568.0, true)]) {
+        // A small phone held upright, and two halves of a screen shared by two
+        // apps, where the card lies over the inner buttons.
+        let narrow = [
+            (320.0, 568.0, true),
+            (480.0, 300.0, true),
+            (400.0, 330.0, true),
+        ];
+        for (width, height, touch) in WINDOWS.into_iter().chain(narrow) {
             let rows = chip_rows
                 .into_iter()
                 .flat_map(|under| endings.map(|outcome| (under, outcome)));

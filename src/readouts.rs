@@ -88,7 +88,8 @@ fn mean(list: &[f64]) -> f64 {
 }
 
 /// How large the fighters are drawn over whole bouts, as shares of the
-/// screen's height, and how far off the screen's middle the pair stands.
+/// screen's height, how far off the screen's middle the pair stands, and how
+/// often a head is behind one of the fighter's buttons.
 #[test]
 #[ignore = "prints how the camera frames whole bouts; run with --ignored --nocapture"]
 fn print_framing() {
@@ -96,19 +97,37 @@ fn print_framing() {
         ("PC browser 1920x945   ", 1920.0, 945.0, false),
         ("phone upright 412x860 ", 412.0, 860.0, true),
         ("phone sideways 900x400", 900.0, 400.0, true),
+        ("common Android 800x290", 800.0, 290.0, true),
+        ("iPhone SE     667x331 ", 667.0, 331.0, true),
+        ("small Android 640x280 ", 640.0, 280.0, true),
+        ("smallest      568x232 ", 568.0, 232.0, true),
     ];
     let played = play_each(
         &bouts(&[Level::Normal], &PEOPLE, 2),
         |game, kept: &mut Vec<_>| {
             let middle = 0.5 * (game.stands(LEFT) + game.stands(RIGHT));
-            kept.push((game.camera, middle));
+            let heads: Vec<rp::Vec2> = game
+                .world
+                .bones()
+                .iter()
+                .filter(|bone| bone.part == rp::BonePart::Skull && !bone.splinter)
+                .map(|bone| bone.a)
+                .collect();
+            kept.push((game.camera, middle, heads));
         },
     );
     for (name, width, height, touch) in screens {
         let layout = Layout::without_buttons(width, height, touch);
         let (mut tall, mut off) = (Vec::new(), Vec::new());
-        for (camera, middle) in played.iter().flatten() {
+        let mut behind = 0;
+        for (camera, middle, heads) in played.iter().flatten() {
             let view = layout.view(camera);
+            behind += usize::from(heads.iter().any(|&head| {
+                let at = view.to_screen(head);
+                layout
+                    .button_at(macroquad::math::vec2(at.x as f32, at.y as f32))
+                    .is_some()
+            }));
             tall.push(100.0 * rp::world_frame().height * view.scale / f64::from(height));
             let x = view
                 .to_screen(rp::Vec2 {
@@ -119,12 +138,13 @@ fn print_framing() {
             off.push(100.0 * (x / f64::from(width) - 0.5).abs());
         }
         println!(
-            "{name}  a fighter is {:.0}% of the screen tall on average ({:.0}% to {:.0}%); the pair stands {:.0}% of the width off the middle half of the time, {:.0}% a tenth of the time",
+            "{name}  a fighter is {:.0}% of the screen tall on average ({:.0}% to {:.0}%); the pair stands {:.0}% of the width off the middle half of the time, {:.0}% a tenth of the time; a head is behind a button {:.1}% of the time",
             mean(&tall),
             at(&mut tall, 0.0),
             at(&mut tall, 1.0),
             at(&mut off, 0.5),
             at(&mut off, 0.9),
+            100.0 * behind as f64 / off.len() as f64,
         );
     }
 }
