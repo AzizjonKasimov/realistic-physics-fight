@@ -2,10 +2,10 @@
 //! camera, the big hits, and the opponents by numbers over many bouts rather
 //! than by one that happened to be watched: `cargo test --release
 //! print_framing -- --ignored --nocapture` (how large the fighters are drawn
-//! on three screens), `print_hits` (how hard punches land and how often a
-//! really hard one comes), and `print_sameness` (how much one fight differs
-//! from the next). `RP_BOUTS=N` plays N seeds of each (default 4), of
-//! `RP_SECONDS=S` (default 60).
+//! on a PC and on phones, and how much of them is hidden), `print_hits` (how
+//! hard punches land and how often a really hard one comes), and
+//! `print_sameness` (how much one fight differs from the next). `RP_BOUTS=N`
+//! plays N seeds of each (default 4), of `RP_SECONDS=S` (default 60).
 
 use realistic_physics as rp;
 use rp::scenarios::SCENARIO_WIDTH;
@@ -88,8 +88,10 @@ fn mean(list: &[f64]) -> f64 {
 }
 
 /// How large the fighters are drawn over whole bouts, as shares of the
-/// screen's height, how far off the screen's middle the pair stands, and how
-/// often a head is behind one of the fighter's buttons.
+/// screen's height, how far off the screen's middle the pair stands, how often
+/// a head is behind one of the fighter's buttons, and how often a foot is under
+/// the screen's lower edge, as it is while they trade punches (`camera.rs`).
+/// The close-ups of hard hits are left out.
 #[test]
 #[ignore = "prints how the camera frames whole bouts; run with --ignored --nocapture"]
 fn print_framing() {
@@ -113,15 +115,27 @@ fn print_framing() {
                 .filter(|bone| bone.part == rp::BonePart::Skull && !bone.splinter)
                 .map(|bone| bone.a)
                 .collect();
-            kept.push((game.camera, middle, heads));
+            let lowest_foot = game
+                .world
+                .bones()
+                .iter()
+                .filter(|bone| bone.part == rp::BonePart::Foot && !bone.splinter)
+                .map(|bone| bone.a.y.max(bone.b.y))
+                .fold(f64::NEG_INFINITY, f64::max);
+            kept.push((game.camera, middle, heads, lowest_foot));
         },
     );
     for (name, width, height, touch) in screens {
         let layout = Layout::without_buttons(width, height, touch);
         let (mut tall, mut off) = (Vec::new(), Vec::new());
-        let mut behind = 0;
-        for (camera, middle, heads) in played.iter().flatten() {
+        let (mut behind, mut below) = (0, 0);
+        for (camera, middle, heads, lowest_foot) in played.iter().flatten() {
             let view = layout.view(camera);
+            let foot = rp::Vec2 {
+                x: 0.0,
+                y: *lowest_foot,
+            };
+            below += usize::from(view.to_screen(foot).y > f64::from(height));
             behind += usize::from(heads.iter().any(|&head| {
                 let at = view.to_screen(head);
                 layout
@@ -138,13 +152,14 @@ fn print_framing() {
             off.push(100.0 * (x / f64::from(width) - 0.5).abs());
         }
         println!(
-            "{name}  a fighter is {:.0}% of the screen tall on average ({:.0}% to {:.0}%); the pair stands {:.0}% of the width off the middle half of the time, {:.0}% a tenth of the time; a head is behind a button {:.1}% of the time",
+            "{name}  a fighter is {:.0}% of the screen tall on average ({:.0}% to {:.0}%); the pair stands {:.0}% of the width off the middle half of the time, {:.0}% a tenth of the time; a head is behind a button {:.1}% of the time, a foot below the screen {:.0}%",
             mean(&tall),
             at(&mut tall, 0.0),
             at(&mut tall, 1.0),
             at(&mut off, 0.5),
             at(&mut off, 0.9),
             100.0 * behind as f64 / off.len() as f64,
+            100.0 * below as f64 / off.len() as f64,
         );
     }
 }
