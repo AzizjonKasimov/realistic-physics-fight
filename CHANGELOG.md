@@ -5,9 +5,9 @@ entry's lines as written.
 
 ## v0.27.2 (2026-12-28)
 
-- The pause before the first fight is about half as long.
+- The pause before the first fight is shorter: 0.65 seconds on a fast computer, before 1.25, and 3.8 seconds on one four times slower, before 6.4.
 - A fighter's head weighs on his neck, as a real one does. Before, forces left over from building his body held it up, so it weighed nothing.
-- The fights are as before. In 63 test bouts a fighter went down in 55, as before, and the opponent won 38, before 39.
+- The fights are about as before. In 63 test bouts a fighter went down in 55, the same number as before, and the opponent won 38, before 39.
 
 ## v0.27.1 (2026-12-28)
 
