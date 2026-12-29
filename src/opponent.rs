@@ -39,6 +39,10 @@
 //! punches as the last round runs out, goes all in, as the score and the
 //! clock on the screen tell him to.
 //!
+//! He goes on fighting a player who is down, as the player may him (the user,
+//! 2026-12-29). Fists do not reach a head near the floor (`LOW_HEAD`): over it
+//! he waits where he stands, and punches as it comes up.
+//!
 //! A fourth level is no opponent at all: the dummy only stands there, for a
 //! player who wants to punch as much as they like (the user's wish,
 //! 2026-12-22). It gets up when it is knocked down, and does nothing else.
@@ -192,6 +196,13 @@ pub const CLOSE: f64 = 0.44;
 /// together 42% of the time (2026-12-21).
 pub const CROWDED: f64 = 0.38;
 const CROWDED_SECONDS: f64 = 0.25;
+/// Lower than this, in body heights over the floor, the fighters' fists pass
+/// over a head: with one down before the other, 6 punches of 123 asked for
+/// landed while its head was under 0.60, and 25 of 68 while it was between
+/// there and 0.80 (the engine's `print_hits_on_the_fallen`, 2026-12-29). A
+/// little under, since a fighter getting up is higher by the time a punch
+/// comes.
+pub const LOW_HEAD: f64 = 0.55;
 /// How much of its arms' strength the other fighter has lost, as its bar
 /// shows, from which on the opponent goes after it.
 const TIRED: f64 = 0.075;
@@ -281,6 +292,8 @@ pub struct Sight {
     pub apart: f64,
     /// What the other fighter is doing.
     pub them: rp::Doing,
+    /// Its head is under `LOW_HEAD`.
+    pub low: bool,
     /// A punch of the other's landed on it, on its head or body.
     pub hit: bool,
     /// How much of its arms' strength the other fighter has lost to tiring,
@@ -810,6 +823,12 @@ impl Opponent {
         if me.doing.step.is_some() || me.doing.punch.is_some() {
             return None;
         }
+        if seen.low && (seen.apart <= REACH || self.lurks().is_some()) {
+            // On the floor, or on his way there: nothing up here to hit yet.
+            // He waits by where the other will stand up, not on top of him.
+            let over = seen.apart < CROWDED && me.room_behind;
+            return (over && self.chance(dt / CROWDED_SECONDS)).then_some(Act::StepOut);
+        }
         if seen.apart > REACH {
             // Out of a flurry's reach, it waits for the flurry to end, or,
             // once the fighter throwing it has tired, steps in now and then
@@ -1163,6 +1182,39 @@ mod tests {
                 answered > 40,
                 "{level:?} answered {answered} of 100 punches"
             );
+        }
+    }
+
+    /// Over a fighter whose head is down by the floor it throws nothing, and
+    /// makes room where it stands on top of it; and as the head comes up it
+    /// punches again, more often than not within a second and a half.
+    #[test]
+    fn it_waits_over_a_low_head_and_punches_as_it_comes_up() {
+        let low = |apart: f64| Sight {
+            low: true,
+            them: rp::Doing {
+                fallen: true,
+                ..rp::Doing::default()
+            },
+            ..standing(apart)
+        };
+        let is_punch = |act: &Act| matches!(act, Act::Jab | Act::Cross);
+        for level in Level::FIGHTING {
+            let mut punched = 0;
+            for seed in 1..=40 {
+                let mut sights = vec![low(0.50); 240];
+                sights.extend(vec![standing(0.50); 90]);
+                let made = watch(level, seed, &sights);
+                let (over, after) = made.split_at(240);
+                assert_eq!(acts(over), [], "{level:?} {seed}");
+                punched += usize::from(acts(after).iter().any(is_punch));
+                let on_top = acts(&watch(level, seed, &vec![low(0.30); 240]));
+                assert!(
+                    !on_top.is_empty() && on_top.iter().all(|&act| act == Act::StepOut),
+                    "{level:?} {seed}: on top of it, {on_top:?}"
+                );
+            }
+            assert!(punched > 20, "{level:?} punched {punched} of 40 getting up");
         }
     }
 

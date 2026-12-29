@@ -8,16 +8,16 @@
 //! blow that turns the head hard enough knocks a fighter out (the engine's
 //! `knockout.rs`): it goes down, lies limp for longer the harder the blow, and
 //! gets up on its own, as a fighter that falls does (the engine's `rise.rs`).
-//! The fight is a bout of rounds (`bout.rs`): a fighter knocked down gets a
-//! referee's count while the other goes back to its corner, and is knocked out
-//! if still down at ten; three knockdowns end the bout; otherwise more clean
-//! punches wins when the last round ends. Between rounds both fighters go back
-//! to their corners. Once it is over the players may keep fighting, or start
-//! afresh, by hand.
+//! The fight is a bout of rounds (`bout.rs`), which nothing but its last bell
+//! ends: over a fighter who is down, out cold or on his way up, the other may
+//! go on punching, a player as well as the computer opponent, and whoever has
+//! landed more clean punches by then wins. Between rounds both fighters go
+//! back to their corners. Once it is over the players may keep fighting, or
+//! start afresh, by hand.
 //!
-//! Kept going, a fight is free (`Game::keep_fighting`): no rounds, no count,
-//! no winner, and arms that never tire, for the fun of it (the user's idea,
-//! 2026-12-22). Against the dummy (`Level::Dummy`) it is so from the start.
+//! Kept going, a fight is free (`Game::keep_fighting`): no rounds, no winner,
+//! and arms that never tire, for the fun of it (the user's idea, 2026-12-22).
+//! Against the dummy (`Level::Dummy`) it is so from the start.
 
 use std::collections::VecDeque;
 
@@ -31,7 +31,7 @@ use crate::bout::{self, Bell, Bout, Outcome, Rules};
 use crate::camera::Camera;
 use crate::controls::Act;
 use crate::impact::{Hit, Impact, Kind, FROM_BEFORE};
-use crate::opponent::{Itself, Level, Opponent, Sight, LAST_PUSH_SECONDS};
+use crate::opponent::{Itself, Level, Opponent, Sight, LAST_PUSH_SECONDS, LOW_HEAD};
 use crate::pacing::Pacing;
 use crate::page::{self, Moment};
 use crate::rewind::{Kept, Rewind, Told};
@@ -542,19 +542,29 @@ impl Game {
         }
     }
 
+    /// The middle of `fighter`'s skull in the world.
+    fn head(&self, fighter: usize) -> Option<rp::Vec2> {
+        let skull = self.world.bones().iter().find(|bone| {
+            bone.part == rp::BonePart::Skull && bone.body as usize == fighter && !bone.splinter
+        })?;
+        Some(rp::Vec2 {
+            x: 0.5 * (skull.a.x + skull.b.x),
+            y: 0.5 * (skull.a.y + skull.b.y),
+        })
+    }
+
+    /// How high the middle of `fighter`'s head is over the floor, in body
+    /// heights.
+    pub fn head_height(&self, fighter: usize) -> f64 {
+        self.head(fighter).map_or(1.0, |head| {
+            (self.world.floor_y() - head.y) / rp::world_frame().height
+        })
+    }
+
     /// The place the camera pushes in on for a hit on `fighter`'s head: the
     /// head, and a little toward the one who struck it, so that both show.
     fn struck_place(&self, fighter: usize) -> Option<rp::Vec2> {
-        let head = |fighter: usize| {
-            let skull = self.world.bones().iter().find(|bone| {
-                bone.part == rp::BonePart::Skull && bone.body as usize == fighter && !bone.splinter
-            })?;
-            Some(rp::Vec2 {
-                x: 0.5 * (skull.a.x + skull.b.x),
-                y: 0.5 * (skull.a.y + skull.b.y),
-            })
-        };
-        let (struck, other) = (head(fighter)?, head(1 - fighter)?);
+        let (struck, other) = (self.head(fighter)?, self.head(1 - fighter)?);
         Some(rp::Vec2 {
             x: struck.x + 0.35 * (other.x - struck.x),
             y: struck.y + 0.2 * (other.y - struck.y),
@@ -575,6 +585,7 @@ impl Game {
         Sight {
             apart: self.apart(),
             them: self.world.fighter_doing(LEFT).unwrap_or_default(),
+            low: self.head_height(LEFT) < LOW_HEAD,
             hit: self
                 .world
                 .landed_punches()
@@ -614,18 +625,6 @@ impl Game {
         }
     }
 
-    /// While the other fighter is down, `fighter` goes back to the ring's
-    /// edge on its side, as a boxer goes to a neutral corner while the
-    /// referee counts, out of the way of the fighter getting up. Sent to
-    /// where it began the fight instead, a step out of the other's reach, it
-    /// stood over the fighter down, which got up under it.
-    fn walk_to_neutral_corner(&mut self, fighter: usize) {
-        let side = if fighter == LEFT { -1.0 } else { 1.0 };
-        let edge =
-            SCENARIO_WIDTH * 0.5 + side * (RING_HALF - 0.5 * STEP) * rp::world_frame().height;
-        self.walk_to(fighter, edge);
-    }
-
     /// `fighter` goes to `place` across the world, a step at a time, and
     /// stands there; its player's moves do not count.
     fn walk_to(&mut self, fighter: usize, place: f64) {
@@ -651,8 +650,8 @@ impl Game {
     }
 
     /// One simulation step: the players' and the computer opponent's moves,
-    /// then the world moving on, the bout's clock and count, and the camera
-    /// following it. Returns the moves the step gave the engine, each with
+    /// then the world moving on, the bout's clock, and the camera following
+    /// it. Returns the moves the step gave the engine, each with
     /// its fighter, which a bout recorded and replayed (`step_moves`) plays
     /// step for step.
     pub fn step(&mut self) -> Vec<(usize, rp::Move)> {
@@ -664,29 +663,16 @@ impl Game {
         self.keep_walking();
         if matches!(self.bout.stage(), bout::Stage::Break(_)) {
             self.walk_to_corners();
-        } else if let Some(count) = self.bout.count() {
-            // The referee counts over the fighter down, which gets up on its
-            // own, while the other waits in its corner.
-            self.acts[count.down] = [false; 4];
-            self.walk_to_neutral_corner(1 - count.down);
         } else if !self.second_player_plays() && self.bout.outcome().is_none() {
             // Once the fight is over the opponent stops.
-            if self.bout.free() && self.world.fighter_fallen(LEFT) && self.level() != Level::Dummy {
-                // Nobody counts in a free fight, but the opponent gives the
-                // player the same room to get up, and starts afresh after. The
-                // dummy stays where it stands.
-                self.opponent.new_round();
-                self.walk_to_neutral_corner(RIGHT);
-            } else {
-                let me = Itself {
-                    doing: self.world.fighter_doing(RIGHT).unwrap_or_default(),
-                    room_behind: self.room_behind(RIGHT),
-                    tiredness: self.tiredness(RIGHT),
-                    hurt: self.world.rocked(RIGHT).0 + self.bout.knockdowns()[RIGHT],
-                };
-                if let Some(act) = self.opponent.tick(dt, self.sight(), me) {
-                    self.acts[RIGHT][act.index()] = true;
-                }
+            let me = Itself {
+                doing: self.world.fighter_doing(RIGHT).unwrap_or_default(),
+                room_behind: self.room_behind(RIGHT),
+                tiredness: self.tiredness(RIGHT),
+                hurt: self.world.rocked(RIGHT).0 + self.bout.knockdowns()[RIGHT],
+            };
+            if let Some(act) = self.opponent.tick(dt, self.sight(), me) {
+                self.acts[RIGHT][act.index()] = true;
             }
         }
         // Every move reaches the engine in the step's input: the step notes
@@ -727,15 +713,15 @@ impl Game {
     /// step recorded from a bout gave them (`last_moves`): neither player's
     /// keys nor the computer opponent play, and the game's rules change
     /// none of them, so a recorded bout plays again step for step as it
-    /// did. The bout's clock and count and the camera go on as in `step`.
+    /// did. The bout's clock and the camera go on as in `step`.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn step_moves(&mut self, moves: &[(usize, rp::Move)]) {
         while self.step_again() {}
         self.step_world(moves);
     }
 
-    /// The world moving on a step with `moves`, then the bout's clock and
-    /// count and the camera following it.
+    /// The world moving on a step with `moves`, then the bout's clock and the
+    /// camera following it.
     fn step_world(&mut self, moves: &[(usize, rp::Move)]) {
         let dt = self.world.materials().fixed_dt;
         self.hard = self.move_on(moves).filter(|_| self.live);
@@ -755,18 +741,15 @@ impl Game {
             self.rest_arms(seconds);
             told.rest = Some(seconds);
         }
+        if [LEFT, RIGHT].iter().any(|&f| self.world.knocked_out(f)) {
+            page::tell(Moment::Knockout);
+        }
         let bell = self.bout.tick(dt, self.world.landed_punches(), down);
         match bell {
-            Some(Bell::BoutOver) => {
-                if matches!(self.bout.outcome(), Some((Outcome::KnockedOut { .. }, _))) {
-                    page::tell(Moment::Knockout);
-                }
-            }
-            // The fight goes on after a count, or a round begins: the
-            // opponent starts afresh.
-            Some(Bell::RoundBegins(_) | Bell::Box) => self.opponent.new_round(),
+            // The opponent starts afresh.
+            Some(Bell::RoundBegins(_)) => self.opponent.new_round(),
             Some(Bell::Knockdown(fighter)) => told.knocked_down = Some(fighter),
-            Some(Bell::RoundOver(_)) | None => {}
+            Some(Bell::RoundOver(_) | Bell::BoutOver) | None => {}
         }
         self.sense(told.knocked_down);
         if self.live {
@@ -1020,9 +1003,7 @@ mod tests {
     }
 
     /// A player who walks in and throws crosses wins a short bout on clean
-    /// punches against one who stands. The bell waits for a count, so the bout
-    /// may last a count longer than its round: it ended with one under way, and
-    /// no winner yet, on some bodies (2026-12-26).
+    /// punches against one who stands.
     #[test]
     fn a_fight_can_be_won() {
         let mut game = between_two(
@@ -1034,10 +1015,7 @@ mod tests {
             rp::Materials::default(),
         );
         walk_in(&mut game);
-        for _ in 0..((15.0 + bout::COUNT_OUT) * 60.0) as usize {
-            if game.outcome().is_some() {
-                break;
-            }
+        while game.outcome().is_none() {
             if game
                 .world
                 .fighter_doing(LEFT)
@@ -1049,19 +1027,11 @@ mod tests {
             game.second_player_joins();
         }
         steps(&mut game, 120);
-        let won = match game.outcome() {
-            Some((Outcome::Decision { winner }, _)) => winner == Some(LEFT),
-            Some((Outcome::KnockedOut { down, .. } | Outcome::Stopped { down, .. }, _)) => {
-                down == RIGHT
-            }
-            None => false,
-        };
-        assert!(
-            won,
-            "the player did not win: {:?}, clean punches {:?}, the count {:?}",
-            game.outcome(),
-            game.bout.clean(),
-            game.bout.count()
+        assert_eq!(
+            game.outcome().and_then(|(outcome, _)| outcome.winner),
+            Some(LEFT),
+            "the player did not win, clean punches {:?}",
+            game.bout.clean()
         );
     }
 
@@ -1167,114 +1137,143 @@ mod tests {
         }
     }
 
-    /// The player's cross knocks the other fighter down, knocked out: the
-    /// referee counts over it while the player goes back to its corner,
-    /// moving on its own, whatever its keys say, and throws nothing at it.
-    /// The knockdown is counted against it. It gets up, and the fight goes on
-    /// once the count has reached eight, in five of six knockdowns at least,
-    /// each cross thrown a moment later than the last: over 48 of them it was
-    /// up in time in 47, and a try at getting up may go nowhere once.
+    /// A knockdown stops nothing. The player's cross knocks the other fighter
+    /// out, which both players' controllers feel; the player, who never lets go
+    /// of its punch, goes on punching over it, stays where it stands, and now
+    /// and then lands one while it gets up (about one a knockdown); and the
+    /// clock runs on. It is up again within fifteen seconds in five of six
+    /// knockdowns at least, each cross thrown a moment later than the last.
     #[test]
-    fn a_knockdown_is_counted_and_the_fighter_gets_up() {
-        let up: Vec<bool> = std::thread::scope(|scope| {
+    fn a_knockdown_does_not_stop_the_fight() {
+        let seen: Vec<OverOneDown> = std::thread::scope(|scope| {
             let knockdowns: Vec<_> = (0..6)
-                .map(|wait| scope.spawn(move || up_after_a_knockdown(2 * wait)))
+                .map(|wait| scope.spawn(move || punched_on_after_a_knockdown(2 * wait)))
                 .collect();
             knockdowns
                 .into_iter()
                 .map(|knockdown| knockdown.join().expect("a knockdown went wrong"))
                 .collect()
         });
-        let in_time = up.iter().filter(|&&up| up).count();
+        let up = seen.iter().filter(|seen| seen.up).count();
+        let landed: u32 = seen.iter().map(|seen| seen.landed).sum();
         assert!(
-            in_time >= 5,
-            "the fighter was up before the count of ten in {in_time} of 6 knockdowns: {up:?}"
+            up >= 5,
+            "it was up again after {up} of 6 knockdowns: {seen:?}"
         );
+        assert!(landed > 0, "no punch landed on a fighter down: {seen:?}");
+        for seen in &seen {
+            assert!(
+                seen.thrown >= 6,
+                "the player hardly punched while it was down: {seen:?}"
+            );
+        }
     }
 
-    /// Knocks the right fighter down with a cross thrown `wait` steps after
-    /// the player has walked in, sees to it that the count goes as it should,
-    /// and says whether the fighter was up in time for the fight to go on.
-    fn up_after_a_knockdown(wait: usize) -> bool {
+    /// What came of punching on over a fighter knocked down: the punches thrown
+    /// while it was down, how many landed on it, and whether it got up.
+    #[derive(Debug)]
+    struct OverOneDown {
+        thrown: u32,
+        landed: u32,
+        up: bool,
+    }
+
+    /// Knocks the right fighter down with a cross thrown `wait` steps after the
+    /// player has walked in, and punches on until it is up. The limit is back at
+    /// its own once it is out, so that a light punch on its way up does not put
+    /// it out again.
+    fn punched_on_after_a_knockdown(wait: usize) -> OverOneDown {
         let mut game = between_two(Rules::default(), easy_knockouts());
         walk_in(&mut game);
         steps(&mut game, wait);
-        let stood = game.world.fighter_stands(LEFT);
+        let stood = game.stands(LEFT);
+        let left = game.bout.seconds_left().unwrap();
         game.press(LEFT, Act::Cross);
-        let mut counted = false;
-        for _ in 0..60 {
+        let mut waited = 0;
+        while !game.world.knocked_out(RIGHT) {
             game.step();
-            counted |= game.bout.count().is_some_and(|count| count.down == RIGHT);
+            waited += 1;
+            assert!(waited < 60, "the cross knocked nobody out");
         }
-        assert!(counted, "the cross knocked nobody down");
-        assert!(
-            game.world.knocked_out(RIGHT),
-            "the right fighter is not out"
-        );
+        let limit = rp::Materials::default().knockout_turn.to_string();
+        game.world.set_setting("knockout_turn", &limit).unwrap();
+        steps(&mut game, 1);
+        assert_eq!(game.bout.knockdowns(), [0, 1]);
         assert!(
             game.take_feels().contains(&Feel::Down(RIGHT)),
             "the knockdown was not felt"
         );
-        let mut resumed = None;
-        for step in 0..12 * 60 {
-            // The player presses its punches while the other is down.
-            if step % 20 == 0 {
-                game.press(LEFT, Act::Cross);
-                game.second_player_joins();
-            }
-            game.step();
-            assert_ne!(
-                game.world.striking_body(),
-                Some(LEFT),
-                "the player punched a fighter down, {step} steps on"
-            );
-            if game.bout.count().is_none() {
-                resumed = Some(step);
+        let mut seen = OverOneDown {
+            thrown: 0,
+            landed: 0,
+            up: false,
+        };
+        // Mashed, a punch sets off before the last one is back.
+        let mut last_age = f64::INFINITY;
+        for _ in 0..15 * 60 {
+            game.second_player_joins();
+            if !game.world.fighter_fallen(RIGHT) {
+                seen.up = true;
                 break;
             }
+            game.press(LEFT, Act::Cross);
+            game.step();
+            waited += 1;
+            let age = game
+                .world
+                .fighter_doing(LEFT)
+                .and_then(|doing| doing.punch)
+                .map_or(f64::INFINITY, |punch| punch.age);
+            seen.thrown += u32::from(age < last_age);
+            last_age = age;
+            seen.landed += game.world.landed_punches().len() as u32;
         }
-        let down = game.world.fighter_fallen(RIGHT);
         assert!(
-            resumed.is_some_and(|step| step > 60),
-            "the count ended on step {resumed:?}, the fighter down: {down}"
+            (game.stands(LEFT) - stood).abs() < STEP,
+            "the player went from {stood:.2} to {:.2} by itself",
+            game.stands(LEFT)
         );
+        // A step more was made since the knockout.
+        let passed = f64::from(waited + 1) / 60.0;
+        let clock = left - game.bout.seconds_left().unwrap();
         assert!(
-            game.world.fighter_stands(LEFT) != stood,
-            "the player stayed where it stood during the count"
+            game.outcome().is_none() && (clock - passed).abs() < 0.05,
+            "{clock:.2} s passed on the clock in {passed:.2}"
         );
-        assert_eq!(game.bout.knockdowns(), [0, 1]);
-        // Up, the fight goes on; still down at ten, it is over.
-        assert_eq!(
-            game.outcome().is_some(),
-            down,
-            "the fight ended at the knockdown, or went on over a fighter down"
-        );
-        !down
+        seen
     }
 
-    /// A fighter still down at the count of ten is knocked out and the
-    /// fight is over; the opponent that knocked it out stops and throws
-    /// nothing more.
+    /// Nothing but the last bell ends a fight: a player knocked out for the
+    /// rest of it lies there, the opponent still stands and moves, and the bout
+    /// is decided on clean punches as its clock runs out. Then the opponent
+    /// stops and throws nothing more.
     #[test]
-    fn still_down_at_ten_ends_the_fight_and_the_opponent_stops() {
+    fn only_the_last_bell_ends_a_fight_and_the_opponent_stops() {
         let materials = rp::Materials {
-            // Out for long enough that the count reaches ten.
-            knockout_seconds: 30.0,
+            // Out for longer than the bout.
+            knockout_seconds: 90.0,
             ..easy_knockouts()
         };
-        let mut game = Game::with(5, Level::Normal, Rules::default(), materials);
-        for _ in 0..30 * 60 {
+        let mut game = short_bout(5, 30.0, materials);
+        let mut out_for = 0;
+        let mut lasted = 0;
+        while game.outcome().is_none() {
             game.step();
-            if game.outcome().is_some() {
-                break;
-            }
+            lasted += 1;
+            out_for += u32::from(game.world.knocked_out(LEFT));
         }
-        let Some((outcome, _)) = game.outcome() else {
-            panic!("the opponent knocked nobody out in thirty seconds");
-        };
         assert!(
-            matches!(outcome, Outcome::KnockedOut { down: LEFT, .. }),
-            "{outcome:?}"
+            out_for > 11 * 60,
+            "the player was out for {out_for} steps of {lasted}"
+        );
+        assert!((30 * 60 - 2..=30 * 60 + 2).contains(&lasted), "{lasted}");
+        let [player, opponent] = game.bout.clean();
+        assert!(opponent > player, "{player} to {opponent}");
+        assert_eq!(
+            game.outcome().map(|(outcome, _)| outcome),
+            Some(Outcome {
+                winner: Some(RIGHT)
+            })
         );
         for step in 0..180 {
             let moves = game.step();
@@ -1294,8 +1293,8 @@ mod tests {
     }
 
     /// Once a fight is over the players may keep fighting: it goes on with no
-    /// clock, no count, and no end, both fighters' arms full and never
-    /// tiring, and the opponent, which had stopped, fights back. The next
+    /// clock and no end, both fighters' arms full and never tiring, and the
+    /// opponent, which had stopped, fights back. The next
     /// fight is a bout again, whose arms tire. A fight still under way is
     /// not kept going.
     #[test]
@@ -1324,7 +1323,7 @@ mod tests {
                 [LEFT, RIGHT].map(|fighter| game.tiredness(fighter)),
                 [0.0; 2]
             );
-            assert!(game.bout.free() && game.bout.count().is_none());
+            assert!(game.bout.free());
             punched |= game.world.striking_body() == Some(RIGHT);
         }
         assert!(punched, "the opponent never fought back");
@@ -1334,59 +1333,10 @@ mod tests {
         assert!(game.tiredness(LEFT) > 0.0, "the next fight tires nobody");
     }
 
-    /// In a free fight nobody counts over a player knocked down, but the
-    /// opponent leaves room to get up: it goes back out of reach and throws
-    /// nothing until the player stands, and then fights on. A player who rolls
-    /// over toward it on the way up may still come near an opponent with no more
-    /// ring behind it.
-    #[test]
-    fn in_a_free_fight_the_opponent_lets_the_player_get_up() {
-        let mut game = short_bout(5, 0.5, easy_knockouts());
-        steps(&mut game, 40);
-        game.keep_fighting();
-        let mut down_for = 0;
-        let mut went_off = 0.0_f64;
-        let mut knockdowns = 0;
-        let mut punches_after = 0;
-        for _ in 0..90 * 60 {
-            game.step();
-            assert!(game.bout.count().is_none() && game.outcome().is_none());
-            if game.world.fighter_fallen(LEFT) {
-                down_for += 1;
-                went_off = went_off.max(game.apart());
-                // The punch that knocked it down comes back first.
-                assert!(
-                    down_for < 40 || game.world.striking_body() != Some(RIGHT),
-                    "it punched a player {down_for} steps after they went down"
-                );
-                if down_for == 180 {
-                    knockdowns += 1;
-                    assert!(
-                        went_off > REACH && (game.apart() > REACH || !game.room_behind(RIGHT)),
-                        "it went off {went_off:.2} body heights from the player down, and stood {:.2}",
-                        game.apart()
-                    );
-                }
-            } else {
-                (down_for, went_off) = (0, 0.0);
-                if knockdowns > 0 && game.world.striking_body() == Some(RIGHT) {
-                    punches_after += 1;
-                }
-            }
-            if knockdowns > 1 && punches_after > 0 {
-                break;
-            }
-        }
-        assert!(
-            knockdowns > 0 && punches_after > 0,
-            "{knockdowns} knockdowns, then {punches_after} steps of punching"
-        );
-    }
-
     /// The dummy only stands there. The fight against it is free from the
     /// start: it stays where it is while nobody touches it, the player's
-    /// punches land and are counted, one that knocks it down brings no count,
-    /// and it gets up again and still does nothing.
+    /// punches land and are counted, and one that knocks it down leaves it to
+    /// get up again and still do nothing.
     #[test]
     fn the_dummy_takes_punches_and_never_fights_back() {
         let mut game = Game::with(3, Level::Dummy, Rules::default(), easy_knockouts());
@@ -1416,7 +1366,7 @@ mod tests {
                 moves.iter().all(|&(fighter, _)| fighter == LEFT),
                 "the dummy did {moves:?}"
             );
-            assert!(game.bout.free() && game.bout.count().is_none());
+            assert!(game.bout.free());
             let down = game.world.fighter_fallen(RIGHT);
             falls += usize::from(down && !was_down);
             was_down = down;

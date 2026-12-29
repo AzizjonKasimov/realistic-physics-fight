@@ -3,6 +3,13 @@
 Each version of the Fight page, newest first. The page shows the newest
 entry's lines as written.
 
+## v0.28 (2026-12-29)
+
+- A knockdown no longer stops the fight. The referee's count is gone, and so is the stop after three knockdowns.
+- You can go on punching while the other fighter is dazed, falls, or gets up, and he can do the same to you. These punches score like any others, and a hard one can daze a fighter or knock him out again.
+- Fists do not reach a fighter who lies flat on the floor. They pass over him, and hit him as he gets up. The computer opponent waits for that moment.
+- Only the last bell ends a fight, and the fighter who landed more clean punches wins.
+
 ## v0.27.2 (2026-12-28)
 
 - The pause before the first fight is shorter: 0.65 seconds on a fast computer, before 1.25, and 3.8 seconds on one four times slower, before 6.4.

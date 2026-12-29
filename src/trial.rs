@@ -12,8 +12,8 @@
 //! game's opponents in their turn (`style.rs`); `RP_STYLE` keeps one, or the
 //! plain one (`opponent`) the tests play, which had every fight until v0.21. `RP_KEEP=S` has the players keep
 //! fighting S seconds once each bout is over, as the card's button does
-//! (`Game::keep_fighting`), and prints what those seconds held; the counts
-//! below go on through them. `RP_FALLS=1` prints each time a fighter went
+//! (`Game::keep_fighting`), and prints what those seconds held; what is
+//! counted below goes on through them. `RP_FALLS=1` prints each time a fighter went
 //! down, for how long, and how it lay or stood every two seconds of a long
 //! one: a fighter stuck is one that stands or lies the same line after line.
 //! `RP_KEYS=1` prints the player's keys as a script the capture mode plays,
@@ -310,8 +310,18 @@ pub struct Tally {
     pub outcome: Option<Outcome>,
     /// A fighter went down, knocked down or slipping.
     pub fell: bool,
-    /// How many blows to its head dazed each fighter (`rp::World::rocked`),
-    /// and after how many of them it was down within `DAZED_FALL_SECONDS`.
+    /// How often each fighter was knocked down (`Bout::knockdowns`); how long
+    /// it was down, slips too, in all and at the longest, in seconds; and the
+    /// punches the other threw meanwhile, those that landed clean on it, and
+    /// how often one dazed it there or put it out again.
+    pub knocked_down: [u32; 2],
+    pub down: [f64; 2],
+    pub longest_down: [f64; 2],
+    pub thrown_down: [u32; 2],
+    pub hit_down: [u32; 2],
+    pub hurt_down: [u32; 2],
+    /// How many blows to its head dazed each fighter on its feet
+    /// (`rp::World::rocked`), and after how many of them it was down within `DAZED_FALL_SECONDS`.
     /// Real fighters go down with about 4 in 10: doctors who watched 60
     /// professional fights saw 120 concussions, 46 of them by a knockdown
     /// among other signs (Bernick et al. 2020, doi:10.1101/
@@ -414,13 +424,14 @@ pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rul
     let mut came_back: Option<f64> = None;
     let mut clock = 0.0;
     // `RP_KEEP=S`: the seconds the players keep fighting once the bout is
-    // over; the counts over fighters knocked down may draw it out first.
+    // over, after its card has stood for a moment.
     let mut keep = std::env::var("RP_KEEP")
         .ok()
         .and_then(|seconds| seconds.parse::<f64>().ok());
-    let counts = if keep.is_some() { 30.0 } else { 0.0 };
     let mut length =
-        rules.rounds as f64 * (rules.round_seconds + rules.break_seconds + counts) + 1.0;
+        rules.rounds as f64 * (rules.round_seconds + rules.break_seconds) + CARD_SECONDS + 1.0;
+    let mut down_for = [0.0_f64; 2];
+    let (mut rocked, mut was_out) = ([0; 2], [false; 2]);
     let mut kept: Option<Kept> = None;
     // `RP_FALLS=1`: each time a fighter went down, how long until it was up,
     // and how it stood every two seconds of a long one.
@@ -596,6 +607,8 @@ pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rul
             let now = doing.punch.is_some_and(|punch| punch.going_out);
             if now && !punching[fighter] {
                 tally.thrown[fighter] += 1;
+                let other = 1 - fighter;
+                tally.thrown_down[other] += u32::from(game.world.fighter_fallen(other));
                 if fighter == RIGHT && came_back.is_some_and(|at| clock - at < 0.5) {
                     tally.counters += 1;
                 }
@@ -739,9 +752,19 @@ pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rul
                 if game.room_behind(RIGHT) { "" } else { "(at the ropes)" },
             );
         }
-        tally.fell |= [LEFT, RIGHT]
-            .into_iter()
-            .any(|fighter| game.world.fighter_fallen(fighter));
+        if game.outcome().is_none() {
+            tally.knocked_down = game.bout.knockdowns();
+        }
+        for fighter in [LEFT, RIGHT] {
+            if game.world.fighter_fallen(fighter) {
+                tally.fell = true;
+                tally.down[fighter] += dt;
+                down_for[fighter] += dt;
+                tally.longest_down[fighter] = tally.longest_down[fighter].max(down_for[fighter]);
+            } else {
+                down_for[fighter] = 0.0;
+            }
+        }
         // And how hard each punch on a head turned it, once its blow has
         // passed, and how often its fighter has been rocked.
         for fighter in [LEFT, RIGHT] {
@@ -754,11 +777,20 @@ pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rul
                 );
             }
             measured[fighter] = count;
-            let times = game.world.rocked(fighter).0;
-            if times > tally.dazed[fighter] {
+            // A blow is measured within three steps of its landing.
+            let on_the_floor = down_for[fighter] > 3.5 * dt;
+            let (times, out) = (
+                game.world.rocked(fighter).0,
+                game.world.knocked_out(fighter),
+            );
+            let dazed = times > rocked[fighter];
+            if dazed && !on_the_floor {
                 dazes[fighter].push(clock);
-                tally.dazed[fighter] = times;
+                tally.dazed[fighter] += 1;
             }
+            let put_out = out && !was_out[fighter];
+            tally.hurt_down[fighter] += u32::from((dazed || put_out) && on_the_floor);
+            (rocked[fighter], was_out[fighter]) = (times, out);
             if game.world.fighter_fallen(fighter) {
                 tally.dazed_down[fighter] += dazes[fighter]
                     .drain(..)
@@ -792,6 +824,7 @@ pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rul
             if bout::clean(punch.struck) {
                 tally.clean[punch.by] += 1;
                 tally.counted[punch.by] += u32::from(bout::counts(punch));
+                tally.hit_down[punch.on] += u32::from(game.world.fighter_fallen(punch.on));
                 tally.clean_speed[punch.by] += punch.speed;
                 for (slow, &speed) in tally.slow[punch.by].iter_mut().zip(&SLOW_SPEEDS) {
                     *slow += u32::from(punch.speed < speed);
@@ -1052,7 +1085,6 @@ fn posture(game: &Game, fighter: usize) -> String {
 /// Where `bout` stands, in a word or two, as the trial prints it.
 fn stage_name(bout: &bout::Bout) -> String {
     match bout.stage() {
-        bout::Stage::Round(round) if bout.count().is_some() => format!("count r{round}"),
         bout::Stage::Round(round) => format!("round {round}"),
         bout::Stage::Break(round) => format!("rest {round}"),
         bout::Stage::Over(_) => "over".to_string(),
@@ -1261,14 +1293,8 @@ mod tests {
                 2 * tally.clean[RIGHT] > tally.thrown[RIGHT] && tally.clean[LEFT] == 0,
                 "{tally:?}"
             );
-            let lost = match tally.outcome {
-                Some(Outcome::Decision { winner }) => winner != Some(RIGHT),
-                Some(Outcome::KnockedOut { down, .. } | Outcome::Stopped { down, .. }) => {
-                    down == RIGHT
-                }
-                None => false,
-            };
-            assert!(!lost, "{tally:?}");
+            let winner = tally.outcome.and_then(|outcome| outcome.winner);
+            assert_eq!(winner, Some(RIGHT), "{tally:?}");
         }
     }
 
@@ -1306,8 +1332,7 @@ mod tests {
     /// punches for each second the two are in reach. Over 96 such bouts it
     /// lands 0.9 a second and the easy one 0.6 (2026-12-27). Counted by the
     /// bout, as this judged before, a knockdown looked like weakness: a player
-    /// put down after three seconds is hit no more, and the count is the rest
-    /// of the bout. Over any six seeds a hard opponent as good as today's
+    /// down on the floor is hit far less. Over any six seeds a hard opponent as good as today's
     /// passes 99.5 times in 100 and one no better than the easy one 2 times.
     /// Over three, as this judged until 2026-12-27, they passed 95 and 8 times,
     /// and an unlucky three stayed unlucky: after a small change of the engine
@@ -1371,8 +1396,7 @@ mod tests {
     /// the shape of the head: a face took the two from 24 in a hundred apart to
     /// 15 without a change in what either scores. The limit lies about halfway
     /// between the two as they are and hammering as good as careful play, over
-    /// eight bouts each: one alone may end early, the opponent knocked down
-    /// three times, before anyone tires.
+    /// eight bouts each.
     #[test]
     fn a_masher_tires_and_wastes_its_punches() {
         const BOUTS: usize = 8;
@@ -1431,8 +1455,7 @@ mod tests {
     /// punch is asked for, and none begins but one asked for just before the
     /// bell, and the fighters walk back to their corners, out of each other's
     /// reach; the second round begins; and the last bell gives a decision on
-    /// clean punches. Each round's bell waits for a count, so the bout may last
-    /// two counts longer than its clock.
+    /// clean punches, when the clock says so, whoever is down.
     #[test]
     fn rounds_end_and_the_fighters_go_back_to_their_corners() {
         let rules = Rules {
@@ -1449,7 +1472,7 @@ mod tests {
         let mut was_punching = [false; 2];
         let on_the_clock = 2.0 * rules.round_seconds + rules.break_seconds;
         let mut lasted = 0.0;
-        while game.outcome().is_none() && lasted < on_the_clock + 2.0 * bout::COUNT_OUT + 2.0 {
+        while game.outcome().is_none() && lasted < on_the_clock + 2.0 {
             lasted += dt;
             script.play(&mut game, dt);
             let moves = game.step();
@@ -1497,10 +1520,9 @@ mod tests {
             game.bout.knockdowns()
         );
         assert!(
-            matches!(game.outcome(), Some((Outcome::Decision { .. }, _))),
-            "{:?}, the count {:?}",
-            game.outcome(),
-            game.bout.count()
+            game.outcome().is_some() && (lasted - on_the_clock).abs() < 0.1,
+            "{:?} after {lasted:.2} s of {on_the_clock}",
+            game.outcome()
         );
     }
 
@@ -1636,12 +1658,10 @@ mod tests {
                     summary.last_mut().unwrap()
                 }
             };
-            let slot = match tally.outcome {
-                Some(Outcome::Decision { winner: None }) | None => 2,
-                Some(Outcome::Decision { winner: Some(LEFT) })
-                | Some(Outcome::KnockedOut { down: RIGHT, .. })
-                | Some(Outcome::Stopped { down: RIGHT, .. }) => 0,
+            let slot = match tally.outcome.and_then(|outcome| outcome.winner) {
+                Some(LEFT) => 0,
                 Some(_) => 1,
+                None => 2,
             };
             row.outcomes[slot] += 1;
             for fighter in [LEFT, RIGHT] {
@@ -1660,7 +1680,7 @@ mod tests {
                 tally.clean_speed[fighter] / f64::from(tally.clean[fighter].max(1))
             };
             println!(
-                "{:<7} {:<8} {:>4}  {:>6}/{:<6} {:>6}/{:<6} {:>6}/{:<6} {:>6.1}/{:<6.1} {:>17} {:>17} {:>6} {:>8} {:>5.0}s {:>4}/{:<4}  {:?}{}  tired P {:.2} (most {:.2}) O {:.2} (most {:.2}), pressed together {:.0} s ({:.0} on end), dazed {}/{} times, down after {}/{}",
+                "{:<7} {:<8} {:>4}  {:>6}/{:<6} {:>6}/{:<6} {:>6}/{:<6} {:>6.1}/{:<6.1} {:>17} {:>17} {:>6} {:>8} {:>5.0}s {:>4}/{:<4}  {:?}{}  tired P {:.2} (most {:.2}) O {:.2} (most {:.2}), pressed together {:.0} s ({:.0} on end), dazed {}/{} times, down after {}/{}, knocked down {}/{}, on the floor {:.1}/{:.1} s, the longest {:.1}/{:.1}, hit there {} of {}/{} of {}, hurt there {}/{}",
                 level.name(),
                 format!("{player:?}").to_lowercase(),
                 seed,
@@ -1691,6 +1711,18 @@ mod tests {
                 tally.dazed[1],
                 tally.dazed_down[0],
                 tally.dazed_down[1],
+                tally.knocked_down[0],
+                tally.knocked_down[1],
+                tally.down[0],
+                tally.down[1],
+                tally.longest_down[0],
+                tally.longest_down[1],
+                tally.hit_down[0],
+                tally.thrown_down[0],
+                tally.hit_down[1],
+                tally.thrown_down[1],
+                tally.hurt_down[0],
+                tally.hurt_down[1],
             );
         }
         println!();

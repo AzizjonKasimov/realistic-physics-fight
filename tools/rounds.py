@@ -22,7 +22,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-STAGE = re.compile(r"^ *([\d.]+)s (round|count r|rest|over|free) ?(\d*):.* tired P ([\d.]+) O ([\d.]+);")
+STAGE = re.compile(r"^ *([\d.]+)s (round|rest|over|free) ?(\d*):.* tired P ([\d.]+) O ([\d.]+);")
 TURNED = re.compile(r"^turned ([\d.]+) ([PO]) ([\d.]+) rad/s, rocked (\d+) times")
 LANDING = re.compile(r"^landing ([\d.]+) ([PO]) (cross|jab) on (\w+) ([\d.]+) m/s")
 RESULT = re.compile(r"^(?:easy|normal|hard|dummy) +[a-z]+ +\d+ .*?(Some\(.*?\)|None)(  FELL)?  tired")
@@ -61,11 +61,9 @@ def read(text):
     for line in text.splitlines():
         if m := STAGE.match(line):
             clock, stage, number, *tired = m.groups()
-            if stage in ("round", "count r"):
-                now = rounds.setdefault(int(number), {"tired": [], "land": [], "turn": [], "rocks": [], "counts": 0, "was": ""})
+            if stage == "round":
+                now = rounds.setdefault(int(number), {"tired": [], "land": [], "turn": [], "rocks": []})
                 now["tired"].append([float(t) for t in tired])
-                now["counts"] += stage == "count r" and now["was"] != stage
-                now["was"] = stage
                 now["seconds"] = now.get("seconds", 0) + 0.5
         elif now is not None and (m := TURNED.match(line)):
             who, turn, times = m.group(2), float(m.group(3)), int(m.group(4))
@@ -87,7 +85,7 @@ def mean(values, form="{:.1f}"):
 
 def show(name, bouts, rounds):
     print(f"\n{name}: {len(bouts)} bouts")
-    print("  round  arms % P began/ended  arms % O began/ended  cross m/s P/O  head turned rad/s, P's punches/O's  hard turns (10+) P/O  rocks by P/O  counts  bouts")
+    print("  round  arms % P began/ended  arms % O began/ended  cross m/s P/O  head turned rad/s, P's punches/O's  hard turns (10+) P/O  rocks by P/O  bouts")
     for number in range(1, rounds + 1):
         got = [r[number] for r, _ in bouts if number in r]
         if not got:
@@ -101,7 +99,7 @@ def show(name, bouts, rounds):
             f"  {number:5d}  {arms(0, 0):>9} / {arms(-1, 0):<9}  {arms(0, 1):>9} / {arms(-1, 1):<9}"
             f"  {cross('P'):>5} / {cross('O'):<5}  {mean(turns('P')):>15} / {mean(turns('O')):<15}"
             f"  {sum(t >= 10 for t in turns('P')):>9} / {sum(t >= 10 for t in turns('O')):<9}"
-            f"  {rocks('P'):>5} / {rocks('O'):<4}  {sum(g['counts'] for g in got):>5}  {len(got):>5}"
+            f"  {rocks('P'):>5} / {rocks('O'):<4}  {len(got):>5}"
         )
     print("  ends: " + "; ".join(sorted(outcome for _, outcome in bouts)))
 

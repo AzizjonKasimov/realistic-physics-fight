@@ -52,8 +52,8 @@
 //!                   tags (who plays each fighter, and its stamina bar),
 //!                   buttons (the fighter's buttons along the bottom and
 //!                   the second player's keys), cards (between rounds, the
-//!                   count, the end), or all; for films with captions of
-//!                   their own, such as the YouTube Shorts
+//!                   end), or all; for films with captions of their own, such
+//!                   as the YouTube Shorts
 //! --floor Y         stand the fighters on the line Y pixels down the
 //!                   window, in place of just above their buttons
 //! --sound FILE      also write the game's sound for the play to FILE, a
@@ -89,7 +89,7 @@
 //! names each bone showing through unbroken skin there and where on the screen
 //! it shows.
 //!
-//! Besides each punch that lands, each count, and the ending, the capture
+//! Besides each punch that lands, each knockdown, and the ending, the capture
 //! prints every move either fighter sets off, the computer opponent's too, on
 //! its step (`step 212: the right fighter steps out`), to find the moments
 //! worth filming.
@@ -100,7 +100,7 @@ use std::process;
 
 use macroquad::prelude::*;
 
-use crate::bout::{Outcome, Rules};
+use crate::bout::Rules;
 use crate::controls::{Act, Button};
 use crate::game::{Game, LEFT, RIGHT};
 use crate::hud::{self, Layout, Prompts};
@@ -577,7 +577,7 @@ pub async fn run(request: Request) {
             game.second_player_joins();
         }
         let ended = game.outcome().is_some();
-        let counting = game.bout.count().is_some();
+        let knockdowns = game.bout.knockdowns();
         let doing_before = [LEFT, RIGHT].map(|fighter| game.world.fighter_doing(fighter));
         match &request.replay {
             Some(replay) => game.step_moves(replay.get(frame).map_or(&[][..], Vec::as_slice)),
@@ -614,43 +614,28 @@ pub async fn run(request: Request) {
                 punch.speed
             );
         }
-        // Each knockdown's count, as it begins and ends.
-        match (counting, game.bout.count()) {
-            (false, Some(count)) => println!(
-                "step {}: the {} fighter was knocked down, knockdown {}; the count begins, the fighters {:.2} body heights apart",
-                frame + 1,
-                side(count.down),
-                game.bout.knockdowns()[count.down],
-                game.apart()
-            ),
-            (true, None) if game.outcome().is_none() => println!(
-                "step {}: the count is over, the fight goes on, the fighters {:.2} body heights apart",
-                frame + 1,
-                game.apart()
-            ),
-            _ => {}
+        for fighter in [LEFT, RIGHT] {
+            let times = game.bout.knockdowns()[fighter];
+            if times > knockdowns[fighter] {
+                println!(
+                    "step {}: the {} fighter was knocked down, knockdown {times}, the fighters {:.2} body heights apart",
+                    frame + 1,
+                    side(fighter),
+                    game.apart()
+                );
+            }
         }
         if let (false, Some((outcome, _))) = (ended, game.outcome()) {
             // How the fight ended, for scripts that play one to its end.
             let [left, right] = game.bout.clean();
-            let how = match outcome {
-                Outcome::KnockedOut { down, round } => format!(
-                    "the {} fighter was counted out in round {round}",
-                    side(down)
-                ),
-                Outcome::Stopped { down, round } => format!(
-                    "the {} fighter went down a third time in round {round}, and the referee stopped it",
-                    side(down)
-                ),
-                Outcome::Decision {
-                    winner: Some(winner),
-                } => {
+            let how = match outcome.winner {
+                Some(winner) => {
                     format!(
                         "the {} fighter won on points, {left} to {right}",
                         side(winner)
                     )
                 }
-                Outcome::Decision { winner: None } => format!("a draw on points, {left} each"),
+                None => format!("a draw on points, {left} each"),
             };
             println!("step {}: {how}", frame + 1);
         }

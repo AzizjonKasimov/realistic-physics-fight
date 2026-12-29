@@ -110,8 +110,8 @@ async fn run() {
             page::has_sandbox(),
             prompts,
         );
-        if let Some((outcome, _)) = game.ended() {
-            layout = layout.with_choices(outcome);
+        if game.ended().is_some() {
+            layout = layout.with_choices();
         }
         if shown.as_ref() != Some(&layout) {
             page::show_buttons(&layout.buttons);

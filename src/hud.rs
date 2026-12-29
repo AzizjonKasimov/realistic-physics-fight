@@ -7,15 +7,15 @@
 //! thumb. Each button shows the key that makes its move, or once the player
 //! uses a game controller the controller's own button (`glyphs.rs`). A second
 //! player's keys are written between them. Between rounds a card gives the
-//! score, and once the fight is over a card says how it ended and who won,
-//! with a button to fight again and one to keep fighting. The fighters are
+//! score, and once the fight is over a card says who won, with a button to
+//! fight again and one to keep fighting. The fighters are
 //! drawn by the engine (`rp::draw`), as large as the camera has them
 //! (`camera.rs`): on a wide window down to its lower edge, between their
 //! buttons at its two sides, and on a phone held upright, whose buttons fill
 //! its width, above them. A low window, as a small phone's held sideways, has
 //! no room for either: there the buttons are round and let the fight behind
-//! them show, and the tags and the referee's count stand at the window's
-//! sides, so that the fighters get nearly all of its height (`Stand`).
+//! them show, and the tags stand at the window's sides, so that the fighters
+//! get nearly all of its height (`Stand`).
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -24,7 +24,7 @@ use realistic_physics as rp;
 use rp::draw::{with_alpha, Palette};
 use rp::scenarios::SCENARIO_WIDTH;
 
-use crate::bout::{self, Count, Outcome, Stage};
+use crate::bout::{Outcome, Stage};
 use crate::camera::{Camera, NEAREST};
 use crate::controls::{Act, Button};
 use crate::game::{version_label, Game, LEFT, RIGHT};
@@ -97,20 +97,15 @@ const CARD_PAD: Vec2 = vec2(26.0, 12.0);
 const ENDING_WIDTH: f32 = 360.0;
 const ENDING_TEXT: [f32; 3] = [34.0, 18.0, 16.0];
 /// In a low window its first two lines are one, so that it leaves the faces
-/// free, or a fighter on the floor; and the least it is wide there.
+/// free; and the least it is wide there.
 const LOW_ENDING_TEXT: [f32; 2] = [18.0, 15.0];
 const LOW_ENDING_WIDTH: f32 = 246.0;
-/// The referee's count in a low window (`Spot::Side`): the sizes of its lines
-/// (the count, who is down, and which knockdown it is), and the least it is
-/// wide, so that it stays as it is while they change.
-const LOW_COUNT_TEXT: [f32; 3] = [28.0, 15.0, 13.0];
-const LOW_COUNT_WIDTH: f32 = 132.0;
 const CHOICE_HEIGHT: f32 = 44.0;
 const CHOICE_GAP: f32 = 12.0;
 /// The ink of the words on a button filled with the accent colour.
 const ON_ACCENT: Color = Color::new(0.10, 0.07, 0.02, 1.0);
 /// Every size the HUD writes text at.
-pub const TEXT_SIZES: [f32; 10] = [13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 20.0, 28.0, 34.0, 52.0];
+pub const TEXT_SIZES: [f32; 9] = [13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 20.0, 34.0, 52.0];
 
 /// Where a row under the top row begins.
 const SECOND_ROW: f32 = MARGIN + CHIP_HEIGHT + 6.0;
@@ -301,18 +296,18 @@ impl Layout {
         Layout::of_moves(width, height, touch)
     }
 
-    /// The same layout with the two buttons of the card that ends a fight as
-    /// `outcome`, while it stands.
-    pub fn with_choices(self, outcome: Outcome) -> Layout {
+    /// The same layout with the two buttons of the card that ends a fight,
+    /// while it stands.
+    pub fn with_choices(self) -> Layout {
         let under = under_the_round(&self);
-        self.with_choices_under(under, outcome)
+        self.with_choices_under(under)
     }
 
     /// `with_choices` for a card that stands no higher than `under`. A button
     /// the card lies over is gone while it stands, or it would take the card's
     /// finger.
-    fn with_choices_under(mut self, under: f32, outcome: Outcome) -> Layout {
-        let (card, choices) = self.ending(under, outcome);
+    fn with_choices_under(mut self, under: f32) -> Layout {
+        let (card, choices) = self.ending(under);
         self.buttons.retain(|(_, rect)| !rect.overlaps(&card));
         self.buttons.extend(choices);
         self
@@ -324,29 +319,27 @@ impl Layout {
         self.between.filter(|_| self.floor > self.bottom)
     }
 
-    /// Where the card that ends a fight as `outcome` stands, and its two
-    /// buttons: after a decision, with both fighters on their feet, over
-    /// their legs between the fighter's buttons where there is room, clear of
-    /// their faces, and otherwise under the line `under`, clear of one lying
-    /// on the floor; in a low window no wider than between the buttons either
-    /// way. It stands in one place however the camera follows the
-    /// fighters meanwhile: a button that moved would be missed.
-    fn ending(&self, under: f32, outcome: Outcome) -> (Rect, [(Button, Rect); 2]) {
+    /// Where the card that ends a fight stands, and its two buttons: over the
+    /// fighters' legs between the fighter's buttons where there is room, clear
+    /// of their faces, and otherwise under the line `under`. It stands in one
+    /// place however the camera follows the fighters meanwhile, and though one
+    /// who lay on the floor at the last bell gets up behind it: a button that
+    /// moved would be missed.
+    fn ending(&self, under: f32) -> (Rect, [(Button, Rect); 2]) {
         let text = if self.low {
             &LOW_ENDING_TEXT[..]
         } else {
             &ENDING_TEXT[..]
         };
         let tall = 2.0 * CARD_PAD.y + lines_tall(text) + CHOICE_GAP + CHOICE_HEIGHT;
-        let standing = matches!(outcome, Outcome::Decision { .. });
         let between = self.open_between();
-        let room = match between.filter(|_| standing || self.low) {
+        let room = match between {
             Some((from, to)) if self.low => (to - from - 2.0 * BUTTON_GAP).max(LOW_ENDING_WIDTH),
             Some((from, to)) => to - from - 2.0 * BUTTON_GAP,
             None => self.width - 2.0 * MARGIN,
         };
         let wide = ENDING_WIDTH.min(room);
-        let y = if standing && between.is_some() {
+        let y = if between.is_some() {
             self.height - MARGIN - tall
         } else {
             under
@@ -503,7 +496,7 @@ pub struct Parts {
     /// The fighter's buttons along the bottom, and the second player's
     /// keys between them.
     pub buttons: bool,
-    /// The cards between rounds and at the end, the count, and the pause.
+    /// The cards between rounds and at the end, and the pause.
     pub cards: bool,
 }
 
@@ -592,17 +585,14 @@ pub fn draw_parts(game: &Game, layout: &Layout, held: &[Button], parts: Parts) {
     rp::draw::draw_body_layers(&scene);
     rp::draw::draw_effects(&scene);
     set_default_camera();
-    // A card between rounds, during a count, or at the end stands where the
-    // tags are. A hard hit is seen to its end first, in slow motion, before any
-    // card.
-    let slowed = game.impact.slowed();
-    let count = game.bout.count().filter(|_| !slowed);
+    // A card between rounds or at the end stands where the tags are. A hard hit
+    // is seen to its end first, in slow motion, before any card.
     let resting = match game.bout.stage() {
-        Stage::Break(round) if !slowed => Some(round),
+        Stage::Break(round) if !game.impact.slowed() => Some(round),
         _ => None,
     };
     let outcome = game.ended();
-    let carded = parts.cards && (resting.is_some() || count.is_some() || outcome.is_some());
+    let carded = parts.cards && (resting.is_some() || outcome.is_some());
     // Nor do the tags stand in a close-up's way.
     if parts.tags && !carded && game.camera.push < 0.2 {
         draw_tags(game, layout, view, &palette);
@@ -635,9 +625,6 @@ pub fn draw_parts(game: &Game, layout: &Layout, held: &[Button], parts: Parts) {
     }
     if let Some(round) = resting {
         draw_break(game, layout, round, &palette);
-    }
-    if let Some(count) = count {
-        draw_count(game, layout, count, &palette);
     }
     draw_introduction(game, layout, &palette);
     if let Some((outcome, since)) = outcome {
@@ -742,10 +729,8 @@ fn right_fighter(game: &Game) -> &str {
     }
 }
 
-/// The card that ends a fight: KNOCKOUT for a fighter still down at ten,
-/// STOPPED after a third knockdown, with who won and in which round, or
-/// after the last round the DECISION on clean punches; and its two buttons,
-/// those in `held` drawn pressed.
+/// The card that ends a fight after its last round: the DECISION on clean
+/// punches, and its two buttons, those in `held` drawn pressed.
 fn draw_ending(
     game: &Game,
     layout: &Layout,
@@ -756,36 +741,22 @@ fn draw_ending(
 ) {
     let shown = (since / ENDING_FADE_SECONDS).min(1.0) as f32;
     let [yours, theirs] = game.bout.clean();
-    let winner = |fighter: Option<usize>| match fighter {
+    let title = "DECISION";
+    let result = match outcome.winner {
         Some(LEFT) => game
             .phone_name(LEFT)
             .map_or_else(|| "YOU WIN".to_string(), |name| format!("{name} WINS")),
         Some(_) => format!("{} WINS", right_fighter(game)),
         None => "A DRAW".to_string(),
     };
-    let (title, result, detail) = match outcome {
-        Outcome::KnockedOut { down, round } => (
-            "KNOCKOUT",
-            winner(Some(1 - down)),
-            format!("counted out in round {round}"),
-        ),
-        Outcome::Stopped { down, round } => (
-            "STOPPED",
-            winner(Some(1 - down)),
-            format!("three knockdowns, in round {round}"),
-        ),
-        Outcome::Decision { winner: fighter } => {
-            let (most, least) = (yours.max(theirs), yours.min(theirs));
-            let punches = if most == 1 { "punch" } else { "punches" };
-            let detail = if fighter.is_some() {
-                format!("{most} clean {punches} to {least}")
-            } else {
-                format!("{most} clean {punches} each")
-            };
-            ("DECISION", winner(fighter), detail)
-        }
+    let (most, least) = (yours.max(theirs), yours.min(theirs));
+    let punches = if most == 1 { "punch" } else { "punches" };
+    let detail = if outcome.winner.is_some() {
+        format!("{most} clean {punches} to {least}")
+    } else {
+        format!("{most} clean {punches} each")
     };
-    let (card, choices) = layout.ending(under_the_round(layout), outcome);
+    let (card, choices) = layout.ending(under_the_round(layout));
     let both = format!("{title}: {result}");
     if layout.low {
         let [title_size, detail_size] = LOW_ENDING_TEXT;
@@ -863,44 +834,6 @@ fn draw_choice(
     draw_text(name, left + cap + gap, middle + size * 0.3, size, fade(ink));
 }
 
-/// The card while the referee counts over a fighter knocked down: the
-/// count, who is down, and which knockdown it is of the three that end a
-/// fight.
-fn draw_count(game: &Game, layout: &Layout, count: Count, palette: &Palette) {
-    let called = count.called();
-    let number = if called == 0 {
-        "DOWN".to_string()
-    } else {
-        called.to_string()
-    };
-    let is = if layout.low && count.up { "UP" } else { "DOWN" };
-    let who = if count.down == LEFT {
-        game.phone_name(LEFT)
-            .map_or_else(|| format!("YOU ARE {is}"), |name| format!("{name} IS {is}"))
-    } else {
-        format!("{} IS {is}", right_fighter(game))
-    };
-    let knockdowns = game.bout.knockdowns()[count.down];
-    let mut which = format!("knockdown {knockdowns} of {}", bout::KNOCKDOWNS_STOP_IT);
-    if count.up && layout.low {
-        // At a low window's side there is room for one of the two.
-        which = "count goes to eight".to_string();
-    } else if count.up {
-        which += ", up: the count goes to eight";
-    }
-    let ([number_size, who_size, which_size], at) = if layout.low {
-        (LOW_COUNT_TEXT, Spot::Side(count.down))
-    } else {
-        ([34.0, 18.0, 15.0], Spot::Top)
-    };
-    let lines = [
-        (number.as_str(), number_size, palette.tool_accent),
-        (who.as_str(), who_size, palette.hud_text),
-        (which.as_str(), which_size, palette.hud_muted),
-    ];
-    draw_card(layout, &lines, at, palette);
-}
-
 /// The card between two rounds: the round that ended, each fighter's clean
 /// punches in it, and when the next begins.
 fn draw_break(game: &Game, layout: &Layout, round: u32, palette: &Palette) {
@@ -919,7 +852,7 @@ fn draw_break(game: &Game, layout: &Layout, round: u32, palette: &Palette) {
         (score.as_str(), 16.0, palette.hud_text),
         (next.as_str(), 15.0, palette.hud_muted),
     ];
-    draw_card(layout, &lines, Spot::Legs, palette);
+    draw_card(layout, &lines, palette);
 }
 
 /// The room over a card's line: wider under the title than between the lines
@@ -945,49 +878,26 @@ fn under_the_round(layout: &Layout) -> f32 {
     chip.y + chip.h + 6.0
 }
 
-/// Where a card stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Spot {
-    /// With both fighters on their feet: over their legs where the window has
-    /// room there, otherwise at the top.
-    Legs,
-    /// Under the round's chip, over the top of the fight: clear of a fighter
-    /// lying on the floor, and on a phone held upright of both their heads.
-    Top,
-    /// In a low window, on this fighter's side, in his tag's place, while the
-    /// other one goes to his own corner. At the top it would hide how he goes
-    /// down and gets up: over 32 counts a head was behind it there 27 to 52% of
-    /// the time, and here 0 to 5%.
-    Side(usize),
-}
-
 /// A card of `lines`, each a text, its size, and its colour, as large as they
-/// need, standing `at`.
-fn draw_card(layout: &Layout, lines: &[(&str, f32, Color)], at: Spot, palette: &Palette) {
+/// need: over the fighters' legs where the window has room there, otherwise at
+/// the top.
+fn draw_card(layout: &Layout, lines: &[(&str, f32, Color)], palette: &Palette) {
     let widest = lines
         .iter()
         .map(|&(text, size, _)| measure_text(text, None, size as u16, 1.0).width)
         .fold(0.0, f32::max);
     let sizes: Vec<f32> = lines.iter().map(|&(_, size, _)| size).collect();
-    let place = card_place(layout, widest, &sizes, under_the_round(layout), at);
-    draw_card_at(place, lines, 1.0, 0.85, palette);
-}
-
-/// Where a card stands `at`, round lines of these `sizes`, the widest of them
-/// `widest` wide, and no higher than `under`.
-fn card_place(layout: &Layout, widest: f32, sizes: &[f32], under: f32, at: Spot) -> Rect {
-    let tall = lines_tall(sizes) + 2.0 * CARD_PAD.y;
-    if let Spot::Side(fighter) = at {
-        let wide = (widest + 2.0 * CARD_PAD.y).max(LOW_COUNT_WIDTH);
-        return Rect::new(low_side(layout, fighter, wide), under, wide, tall);
-    }
-    let wide = widest + 2.0 * CARD_PAD.x;
-    let y = if at == Spot::Legs && layout.open_between().is_some() {
+    let (wide, tall) = (
+        widest + 2.0 * CARD_PAD.x,
+        lines_tall(&sizes) + 2.0 * CARD_PAD.y,
+    );
+    let y = if layout.open_between().is_some() {
         layout.height - MARGIN - tall
     } else {
-        under
+        under_the_round(layout)
     };
-    Rect::new((layout.width - wide) * 0.5, y, wide, tall)
+    let place = Rect::new((layout.width - wide) * 0.5, y, wide, tall);
+    draw_card_at(place, lines, 1.0, 0.85, palette);
 }
 
 /// A card at `place` with its `lines` from its top down, shown as far as
@@ -1315,8 +1225,8 @@ fn draw_tags(game: &Game, layout: &Layout, view: rp::View, palette: &Palette) {
     }
 }
 
-/// Where what stands on `fighter`'s side of a low window, `w` wide, begins from
-/// the left: his tag, or the count over him.
+/// Where `fighter`'s tag, `w` wide, begins from the left on his side of a low
+/// window.
 fn low_side(layout: &Layout, fighter: usize, w: f32) -> f32 {
     let across = LOW_TAGS_ACROSS.min(layout.width - 2.0 * MARGIN);
     let left = (layout.width - across) * 0.5;
@@ -1967,19 +1877,12 @@ mod tests {
     /// card, on the screen and clear of every other button at every size, so
     /// that a finger on one presses nothing else, large enough for one; and
     /// the card stands clear of the round's chip, in the top row or in a row
-    /// of its own under it. After a decision it leaves the fighters' faces
-    /// free, as near as the camera comes: under them on a wide window, over
-    /// them on a phone held upright.
+    /// of its own under it. It leaves the fighters' faces free, as near as the
+    /// camera comes: under them on a wide window, over them on a phone held
+    /// upright.
     #[test]
     fn the_ending_cards_two_buttons_are_easy_to_press() {
         let chip_rows = [1.0, 2.0].map(|rows| MARGIN + rows * (CHIP_HEIGHT + 6.0));
-        let endings = [
-            Outcome::Decision { winner: None },
-            Outcome::KnockedOut {
-                down: LEFT,
-                round: 1,
-            },
-        ];
         // A small phone held upright, and two halves of a screen shared by two
         // apps, where the card lies over the inner buttons.
         let narrow = [
@@ -1988,14 +1891,11 @@ mod tests {
             (400.0, 330.0, true),
         ];
         for (width, height, touch) in WINDOWS.into_iter().chain(narrow) {
-            let rows = chip_rows
-                .into_iter()
-                .flat_map(|under| endings.map(|outcome| (under, outcome)));
-            for (under, outcome) in rows {
-                let layout = Layout::without_buttons(width, height, touch)
-                    .with_choices_under(under, outcome);
-                let (card, choices) = layout.ending(under, outcome);
-                if outcome == endings[0] && layout.open_between().is_some() {
+            for under in chip_rows {
+                let layout =
+                    Layout::without_buttons(width, height, touch).with_choices_under(under);
+                let (card, choices) = layout.ending(under);
+                if layout.open_between().is_some() {
                     // The faces end about a fifth of the way down a fighter.
                     let near = layout.fighters_frame(&camera(LEAST_HALF, 1.0));
                     let chins = near.origin.y + 0.2 * near.height;
@@ -2021,35 +1921,6 @@ mod tests {
                     }
                     assert_eq!(layout.button_at(rect.center()), Some(button));
                 }
-            }
-        }
-    }
-
-    /// In a low window the count stands at the side of the fighter it is over:
-    /// clear of the buttons, and of the fight, which takes the middle of the
-    /// window up to 0.65 body heights to each side but for a moment now and
-    /// then.
-    #[test]
-    fn a_low_windows_count_leaves_the_fight_free() {
-        let widest = LOW_COUNT_WIDTH - 2.0 * CARD_PAD.y;
-        for (width, height, touch) in LOW {
-            let layout = Layout::without_buttons(width, height, touch);
-            let body = layout.fighters_frame(&Camera::default()).height as f32;
-            for down in [LEFT, RIGHT] {
-                let side = Spot::Side(down);
-                let card = card_place(&layout, widest, &LOW_COUNT_TEXT, SECOND_ROW, side);
-                let at = format!("{width}x{height}, {down} down: {card:?}");
-                let free = if down == LEFT {
-                    width * 0.5 - card.right()
-                } else {
-                    card.x - width * 0.5
-                };
-                assert!(free >= 0.65 * body, "{at} leaves {:.2} free", free / body);
-                assert!(card.x >= MARGIN && card.right() <= width - MARGIN, "{at}");
-                assert!(
-                    layout.buttons.iter().all(|(_, rect)| !rect.overlaps(&card)),
-                    "{at} lies over a button"
-                );
             }
         }
     }
