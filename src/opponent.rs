@@ -197,8 +197,8 @@ pub const CLOSE: f64 = 0.44;
 pub const CROWDED: f64 = 0.38;
 const CROWDED_SECONDS: f64 = 0.25;
 /// Lower than this, in body heights over the floor, the fighters' fists pass
-/// over a head: with one down before the other, 6 punches of 123 asked for
-/// landed while its head was under 0.60, and 25 of 68 while it was between
+/// over a head: with one down before the other, 32 punches of 526 asked for
+/// landed while its head was under 0.60, and 100 of 314 while it was between
 /// there and 0.80 (the engine's `print_hits_on_the_fallen`, 2026-12-29). A
 /// little under, since a fighter getting up is higher by the time a punch
 /// comes.
@@ -230,8 +230,8 @@ const TEMPER_SECONDS: f64 = 8.0;
 const ANGRY: f64 = 0.45;
 const CAREFUL_LURKS: (f64, f64) = (1.6, 3.0);
 /// How long before the last bell an opponent who is behind goes all in, in
-/// seconds, and how much shorter his waits are then.
-pub const LAST_PUSH_SECONDS: f64 = 20.0;
+/// seconds, a third of a round, and how much shorter his waits are then.
+pub const LAST_PUSH_SECONDS: f64 = 10.0;
 const LAST_PUSH: f64 = 0.5;
 /// How much longer than his own the waits of one who builds up are at first,
 /// and how much shorter once he is going.

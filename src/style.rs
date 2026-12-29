@@ -71,7 +71,8 @@ pub struct Style {
     pub lurks: Option<(f64, f64)>,
     /// The chance he steps back out after an attack.
     pub leaves: f64,
-    /// How long it takes him to get going, in seconds: his waits begin long
+    /// How long it takes him to get going, in seconds, about half a round for
+    /// one a player should feel start slowly: his waits begin long
     /// and shrink until then, and a blow that hurts him sends him back to the
     /// beginning; 0 for one who is the same all along.
     pub gathers: f64,
@@ -214,7 +215,7 @@ pub const ALL: [Style; 6] = [
         fires_back: 0.3,
         stubborn: 0.9,
         presses: 0.5,
-        gathers: 28.0,
+        gathers: 14.0,
         temper: Temper::Careful,
         ..PLAIN
     },

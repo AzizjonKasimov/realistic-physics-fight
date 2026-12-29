@@ -39,7 +39,7 @@ which only stands there.
 
 .PARAMETER Rounds
 How many rounds the bout has (the game's 3). -RoundSeconds and -BreakSeconds
-set how long each round lasts and the rest between two (60 and 10): shorter
+set how long each round lasts and the rest between two (30 and 10): shorter
 rounds film a whole bout, its rests and its decision, in a short film.
 
 .EXAMPLE

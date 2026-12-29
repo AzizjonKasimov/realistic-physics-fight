@@ -10,6 +10,7 @@
 use realistic_physics as rp;
 use rp::scenarios::SCENARIO_WIDTH;
 
+use crate::bout::Rules;
 use crate::game::{Game, LEFT, RIGHT};
 use crate::hud::Layout;
 use crate::impact::{Kind, HARD};
@@ -28,6 +29,15 @@ fn number(name: &str, default: f64) -> f64 {
         .unwrap_or(default)
 }
 
+/// One round `seconds` long: a read-out is of the fight, not of its rests.
+fn one_round(seconds: f64) -> Rules {
+    Rules {
+        rounds: 1,
+        round_seconds: seconds,
+        ..Rules::default()
+    }
+}
+
 /// Plays each of `bouts` on a thread of its own, `read` shown each game's
 /// steps with what it keeps of them, and returns what each kept.
 fn play_each<Kept: Default + Send>(
@@ -42,13 +52,8 @@ fn play_each<Kept: Default + Send>(
                 let read = &read;
                 scope.spawn(move || {
                     let mut kept = Kept::default();
-                    let game = Game::against(
-                        who,
-                        seed,
-                        level,
-                        crate::bout::Rules::default(),
-                        rp::Materials::default(),
-                    );
+                    let materials = rp::Materials::default();
+                    let game = Game::against(who, seed, level, one_round(seconds), materials);
                     watch_bout(game, player, seed, seconds, |game| read(game, &mut kept));
                     kept
                 })
@@ -344,7 +349,7 @@ fn print_moments() {
             .iter()
             .map(|&(who, player, seed)| {
                 scope.spawn(move || {
-                    let rules = crate::bout::Rules::default();
+                    let rules = one_round(seconds);
                     let materials = rp::Materials::default();
                     let game = Game::against(who, seed, Level::Normal, rules, materials);
                     let mut kept = Kept::default();

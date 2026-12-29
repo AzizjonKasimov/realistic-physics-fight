@@ -8,7 +8,9 @@ entry's lines as written.
 - A knockdown no longer stops the fight. The referee's count is gone, and so is the stop after three knockdowns.
 - You can go on punching while the other fighter is dazed, falls, or gets up, and he can do the same to you. These punches score like any others, and a hard one can daze a fighter or knock him out again.
 - Fists do not reach a fighter who lies flat on the floor. They pass over him, and hit him as he gets up. The computer opponent waits for that moment.
-- Only the last bell ends a fight, and the fighter who landed more clean punches wins.
+- A round lasts 30 seconds, before one minute.
+- Only the bell of the last round ends a fight, and the fighter who landed more clean punches wins.
+- Between rounds both fighters go back to their own corners. Before, when a fight had moved to one side of the ring, they could stay there, close together.
 
 ## v0.27.2 (2026-12-28)
 

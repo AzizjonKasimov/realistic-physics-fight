@@ -1,5 +1,5 @@
-//! A bout: three rounds of a minute each, with ten seconds between them, the
-//! fighters back in their corners. Only its last bell ends it. A fighter
+//! A bout: three rounds of thirty seconds each, with ten seconds between them,
+//! the fighters back in their corners. Only its last bell ends it. A fighter
 //! knocked down or out stops nothing: the engine's fighters get up on their
 //! own (`rp::World::fighter_fallen`), and meanwhile the other may go on
 //! punching, his punches counting as ever. (Until v0.27 a referee counted over
@@ -47,12 +47,13 @@ pub struct Rules {
 }
 
 impl Default for Rules {
-    /// Three rounds of a minute: real boxing's three minutes would make a
-    /// bout about ten minutes long.
+    /// Three rounds of thirty seconds. They were a minute long while a referee
+    /// stopped the fight for his counts; now that nothing stops it, "1 minute per
+    /// each round is too long" (the user, 2026-12-29).
     fn default() -> Rules {
         Rules {
             rounds: 3,
-            round_seconds: 60.0,
+            round_seconds: 30.0,
             break_seconds: 10.0,
         }
     }
@@ -311,8 +312,8 @@ mod tests {
         bells
     }
 
-    /// Three rounds of a minute with ten seconds between, then a decision
-    /// for the fighter who landed more clean punches: a punch on a leg does
+    /// Three rounds of thirty seconds with ten between, then a decision for the
+    /// fighter who landed more clean punches: a punch on a leg does
     /// not count.
     #[test]
     fn three_rounds_then_a_decision_on_clean_punches() {
@@ -325,23 +326,23 @@ mod tests {
         ];
         // A step either way: the clock counts down a sixtieth at a time.
         let near = |step: usize, wanted: usize| step.abs_diff(wanted) <= 1;
-        let bells = play(&mut bout, 70.5, &first);
+        let bells = play(&mut bout, 40.5, &first);
         assert!(
             matches!(bells[..], [(over, Bell::RoundOver(1)), (begins, Bell::RoundBegins(2))]
-                if near(over, 3599) && near(begins, 4199)),
+                if near(over, 1799) && near(begins, 2399)),
             "{bells:?}"
         );
         assert_eq!(bout.clean_in(1), [1, 2]);
         play(
             &mut bout,
-            70.0,
+            40.0,
             &[punch(0, rp::Struck::Head), punch(0, rp::Struck::Body)],
         );
         assert_eq!(bout.clean(), [3, 2]);
         assert_eq!(bout.stage(), Stage::Round(3));
-        let bells = play(&mut bout, 61.0, &[]);
+        let bells = play(&mut bout, 31.0, &[]);
         assert!(
-            matches!(bells[..], [(over, Bell::BoutOver)] if near(over, 3569)),
+            matches!(bells[..], [(over, Bell::BoutOver)] if near(over, 1769)),
             "{bells:?}"
         );
         assert_eq!(
@@ -422,7 +423,10 @@ mod tests {
     /// often it goes down, and a punch landing on it there counts as any other.
     #[test]
     fn a_knockdown_stops_nothing() {
-        let mut bout = Bout::new(Rules::default());
+        let mut bout = Bout::new(Rules {
+            round_seconds: 60.0,
+            ..Rules::default()
+        });
         play_down(&mut bout, 5.0, None, [false; 2]);
         for knocked in 1..=5 {
             // Down for eleven seconds, hit once more there.

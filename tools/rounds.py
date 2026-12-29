@@ -5,7 +5,7 @@ whether punches still hurt in the last round, and what a setting of the
 engine does to that.
 
     python tools/rounds.py [--set NAME=VALUE[,NAME=VALUE...]]... [--players boxer,presser]
-        [--levels normal,hard] [--seeds 1,2] [--rounds 3] [--round 60] [--at-once 8]
+        [--levels normal,hard] [--seeds 1,2] [--rounds 3] [--round 30] [--at-once 8]
         [--exe FILE]
 
 Each `--set` is one row of the comparison, played beside the way things are
@@ -111,7 +111,7 @@ def main():
     parser.add_argument("--levels", default="normal,hard")
     parser.add_argument("--seeds", default="1,2")
     parser.add_argument("--rounds", type=int, default=3)
-    parser.add_argument("--round", type=float, default=60.0)
+    parser.add_argument("--round", type=float, default=30.0)
     parser.add_argument("--at-once", type=int, default=8)
     parser.add_argument("--exe")
     parser.add_argument("--by-player", action="store_true", help="a table for each player")

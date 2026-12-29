@@ -638,10 +638,11 @@ impl Game {
         if doing.fallen || doing.step.is_some() {
             return;
         }
-        let height = rp::world_frame().height;
-        let middle = SCENARIO_WIDTH * 0.5;
-        // How far nearer the ring's middle than that place it stands.
-        let ahead = ((place - middle).abs() - (stands - middle).abs()) / height;
+        // How far on toward the other fighter than that place it stands. (By how
+        // far each lay from the ring's middle, one whom the fight had taken to the
+        // other's side took that place there for its own.)
+        let toward = if fighter == LEFT { 1.0 } else { -1.0 };
+        let ahead = toward * (stands - place) / rp::world_frame().height;
         if ahead > 0.5 * STEP {
             self.acts[fighter][Act::StepOut.index()] = true;
         } else if ahead < -0.5 * STEP {
@@ -1279,6 +1280,48 @@ mod tests {
             let moves = game.step();
             assert!(moves.is_empty(), "it did {moves:?} {step} steps on");
         }
+    }
+
+    /// Between rounds each fighter goes back to its own corner, though the fight
+    /// has gone to one side: the left one has driven the right one to its ropes by
+    /// the bell, and stands on that side of the ring's middle itself.
+    #[test]
+    fn a_rest_takes_both_fighters_back_to_their_own_corners() {
+        let rules = Rules {
+            rounds: 2,
+            round_seconds: 12.0,
+            ..Rules::default()
+        };
+        let mut game = between_two(rules, rp::Materials::default());
+        let corners = [LEFT, RIGHT].map(|fighter| game.stands(fighter));
+        let (mut at_the_bell, mut home_after) = ([0.0; 2], None);
+        let mut rested = 0;
+        while !matches!(game.bout.stage(), bout::Stage::Round(2)) {
+            game.second_player_joins();
+            let stands = [LEFT, RIGHT].map(|fighter| game.stands(fighter));
+            if game.bout.stage() == bout::Stage::Round(1) {
+                game.walk(LEFT, true, false);
+                game.walk(RIGHT, false, true);
+                at_the_bell = stands;
+            } else {
+                game.walk(LEFT, false, false);
+                game.walk(RIGHT, false, false);
+                rested += 1;
+                let home = (stands.iter().zip(&corners)).all(|(at, home)| (at - home).abs() < 0.13);
+                home_after = home_after.filter(|_| home).or(home.then_some(rested));
+            }
+            game.step();
+        }
+        assert!(
+            at_the_bell[LEFT] > 0.15,
+            "the fight went to no side: {at_the_bell:?}"
+        );
+        let stands = [LEFT, RIGHT].map(|fighter| game.stands(fighter));
+        println!("from {at_the_bell:.2?} home after {home_after:?} steps, then {stands:.2?}");
+        assert!(
+            home_after.is_some_and(|steps| steps < 7 * 60),
+            "from {at_the_bell:?} they went to {stands:?}, not to {corners:?}, home after {home_after:?} steps"
+        );
     }
 
     /// A bout of one round `seconds` long, against an opponent of the
