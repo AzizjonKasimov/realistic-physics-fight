@@ -129,6 +129,38 @@ fn print_steps() {
     }
 }
 
+/// How far a fighter goes by himself who blocks, with a step held too and without, each
+/// half second for three seconds.
+#[test]
+#[ignore = "prints how far one who blocks goes; run with --ignored --nocapture"]
+fn print_steps_behind_a_block() {
+    for (told, left, right) in [
+        ("BLOCK alone", false, false),
+        ("BLOCK and LEFT", true, false),
+        ("BLOCK and RIGHT", false, true),
+    ] {
+        for seed in 1..=number("RP_BOUTS", 4.0) as u64 {
+            let materials = rp::Materials::default();
+            let mut game = Game::with(seed, Level::Normal, one_round(60.0), materials);
+            let begins = 70 + 13 * seed as usize;
+            let (mut from, mut went) = (0.0, Vec::new());
+            for step in 0..begins + 181 {
+                game.second_player_joins();
+                let held = step >= begins;
+                game.block(LEFT, held);
+                game.walk(LEFT, held && left, held && right);
+                game.step();
+                if step == begins {
+                    from = game.stands(LEFT);
+                } else if held && (step - begins) % 30 == 0 {
+                    went.push(format!("{:+.2}", game.stands(LEFT) - from));
+                }
+            }
+            println!("{told}, each half second: {}", went.join(" "));
+        }
+    }
+}
+
 /// How long the two stand in one another, both on their feet with their hips less than a
 /// quarter of a body height apart, in bouts of every scripted player; and how long a
 /// fighter who is down takes to stand from when his muscles are his own again, by
