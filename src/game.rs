@@ -678,9 +678,12 @@ impl Game {
         // other's side took that place there for its own.)
         let toward = if fighter == LEFT { 1.0 } else { -1.0 };
         let ahead = toward * (stands - place) / rp::world_frame().height;
-        if ahead > 0.5 * STEP {
+        // Within a step of it he is home. A step carries him up to 20 cm farther than it is
+        // told to, and back after it: corrected from half a step off, he stepped in past his
+        // corner, and back, and in, the whole rest long (2027-01-01).
+        if ahead > STEP {
             self.acts[fighter][Act::StepOut.index()] = true;
-        } else if ahead < -0.5 * STEP {
+        } else if ahead < -STEP {
             self.acts[fighter][Act::StepIn.index()] = true;
         }
     }
@@ -1042,33 +1045,66 @@ mod tests {
         assert!(!game.world.fighter_fallen(LEFT), "the player fell");
     }
 
-    /// A kick to the body that hurts him counts, whatever its foot touched first, and one
-    /// that does not hurt him does not: kicked from six moments by a player who has walked
-    /// in, he is hurt at least four times.
+    /// A kick to the body that hurts him counts, whatever its foot touched first, unless it
+    /// went in below the belt, and one that does not hurt him does not: every kick of three
+    /// fights of twenty seconds, at one who jabs too. (At one who only stands nearly none
+    /// hurts any more: he gets out of its way.)
     #[test]
     fn a_kick_counts_if_it_hurts() {
-        let kicked = |wait: usize| {
+        // Each kick that landed on a body: whether it hurt him, fairly, and whether it counted.
+        let fight = |first: usize| {
             let mut game = between_two(Rules::default(), rp::Materials::default());
             walk_in(&mut game);
-            steps(&mut game, 7 * wait);
-            game.press(LEFT, Act::Kick);
-            steps(&mut game, 45);
-            (game.world.winded(RIGHT).is_some(), game.bout.clean()[LEFT])
+            let mut kicks = Vec::new();
+            let mut landed: Option<(u32, u32)> = None;
+            for step in 0..20 * 60 {
+                game.second_player_joins();
+                if step % 50 == 10 * first {
+                    game.press(LEFT, Act::Kick);
+                }
+                if step % 37 == 0 {
+                    game.press(RIGHT, Act::Jab);
+                }
+                if game.apart() > REACH {
+                    game.press(LEFT, Act::StepIn);
+                }
+                let counted = game.bout.clean()[LEFT];
+                game.step();
+                if let Some((left, before)) = landed.take() {
+                    if left > 0 {
+                        landed = Some((left - 1, before));
+                    } else if let Some(kick) =
+                        game.world.fighter_doing(LEFT).and_then(|his| his.kick)
+                    {
+                        let hurt = game
+                            .world
+                            .winded(RIGHT)
+                            .is_some_and(|(since, _)| since < 0.1);
+                        let fair = kick.low <= kick.hit;
+                        kicks.push((hurt && fair, game.bout.clean()[LEFT] > before));
+                    }
+                }
+                let kick = (game.world.landed_punches().iter())
+                    .find(|blow| blow.by == LEFT && blow.kind == rp::PunchKind::Kick);
+                if kick.is_some_and(|kick| kick.struck != rp::Struck::Head) {
+                    landed = Some((bout::JUDGED_AFTER - 1, counted));
+                }
+            }
+            kicks
         };
-        let kicks: Vec<(bool, u32)> = std::thread::scope(|scope| {
-            let played = [0, 1, 2, 3, 4, 5].map(|wait| scope.spawn(move || kicked(wait)));
+        let kicks: Vec<(bool, bool)> = std::thread::scope(|scope| {
+            let played = [0, 1, 2].map(|first| scope.spawn(move || fight(first)));
             (played.into_iter())
-                .map(|kick| kick.join().expect("a kick was played"))
+                .flat_map(|fight| fight.join().expect("a fight was played"))
                 .collect()
         });
         assert!(
-            kicks
-                .iter()
-                .all(|&(hurt, counted)| counted == u32::from(hurt)),
+            kicks.iter().all(|&(hurt, counted)| counted == hurt),
             "hurt, and counted: {kicks:?}"
         );
+        let hurt = kicks.iter().filter(|kick| kick.0).count();
         assert!(
-            kicks.iter().filter(|kick| kick.0).count() >= 4,
+            hurt >= 4 && hurt < kicks.len(),
             "hurt, and counted: {kicks:?}"
         );
     }
@@ -1357,7 +1393,8 @@ mod tests {
 
     /// Between rounds each fighter goes back to its own corner, though the fight
     /// has gone to one side: the left one has driven the right one to its ropes by
-    /// the bell, and stands on that side of the ring's middle itself.
+    /// the bell, and stands on that side of the ring's middle itself. Home, he stands there:
+    /// from the fifth second of the rest on neither takes a step.
     #[test]
     fn a_rest_takes_both_fighters_back_to_their_own_corners() {
         let rules = Rules {
@@ -1368,7 +1405,7 @@ mod tests {
         let mut game = between_two(rules, rp::Materials::default());
         let corners = [LEFT, RIGHT].map(|fighter| game.stands(fighter));
         let (mut at_the_bell, mut home_after) = ([0.0; 2], None);
-        let mut rested = 0;
+        let (mut rested, mut restless, mut way) = (0, 0, Vec::new());
         while !matches!(game.bout.stage(), bout::Stage::Round(2)) {
             game.second_player_joins();
             let stands = [LEFT, RIGHT].map(|fighter| game.stands(fighter));
@@ -1379,8 +1416,15 @@ mod tests {
             } else {
                 game.walk(LEFT, false, false);
                 game.walk(RIGHT, false, false);
+                if rested % 60 == 0 {
+                    way.push((stands, [LEFT, RIGHT].map(|f| game.world.fighter_fallen(f))));
+                }
                 rested += 1;
-                let home = (stands.iter().zip(&corners)).all(|(at, home)| (at - home).abs() < 0.13);
+                let steps =
+                    [LEFT, RIGHT].map(|f| game.world.fighter_doing(f).and_then(|his| his.step));
+                restless += u32::from(rested > 5 * 60 && steps.iter().any(Option::is_some));
+                let home =
+                    (stands.iter().zip(&corners)).all(|(at, home)| (at - home).abs() < STEP + 0.05);
                 home_after = home_after.filter(|_| home).or(home.then_some(rested));
             }
             game.step();
@@ -1390,10 +1434,17 @@ mod tests {
             "the fight went to no side: {at_the_bell:?}"
         );
         let stands = [LEFT, RIGHT].map(|fighter| game.stands(fighter));
-        println!("from {at_the_bell:.2?} home after {home_after:?} steps, then {stands:.2?}");
+        println!(
+            "from {at_the_bell:.2?} home after {home_after:?} steps, then {stands:.2?}; second by \
+             second, and whether each is down: {way:.2?}"
+        );
         assert!(
             home_after.is_some_and(|steps| steps < 7 * 60),
             "from {at_the_bell:?} they went to {stands:?}, not to {corners:?}, home after {home_after:?} steps"
+        );
+        assert_eq!(
+            restless, 0,
+            "they stepped to and fro at their corners: {way:.2?}"
         );
     }
 

@@ -1398,10 +1398,14 @@ mod tests {
 
     /// Against a player who jabs about once a second, the opponent punches
     /// back as each jab comes home: over twelve bouts of fifteen seconds it
-    /// counters at least four times a bout, more than half of what it throws,
-    /// and lands as many clean punches. Over 48 such bouts it counters 5.7
-    /// times a bout, seven in ten of its punches, and lands 5.9; in four bouts,
-    /// as few as this judged before, it counters from 12 to 31 times.
+    /// counters at least four times in each fifteen seconds that both stand, more
+    /// than half of what it throws, and lands as many clean punches. Over 48 such
+    /// bouts it countered 5.7 times a bout, seven in ten of its punches, and landed
+    /// 5.9; in four bouts, as few as this judged before, it countered from 12 to 31
+    /// times. The strongest fighters put each other on the floor for 69 to 94 seconds
+    /// of twelve bouts' 180, where nobody jabs: by the bout, the same opponent
+    /// countered 31 to 55 times in twelve, by the time both stood 5 to 8 times in
+    /// fifteen seconds (2027-01-01).
     #[test]
     fn the_opponent_counters() {
         const BOUTS: u32 = 12;
@@ -1414,11 +1418,17 @@ mod tests {
             sum(|tally| tally.counters),
             sum(|tally| tally.thrown[RIGHT]),
         );
+        let down: f64 = tallies.iter().flat_map(|tally| tally.down).sum();
+        let stood = f64::from(BOUTS) - down / 15.0;
         assert!(
-            counters >= 4 * BOUTS && 2 * counters > thrown,
-            "{counters} counters of {thrown} punches: {tallies:?}"
+            f64::from(counters) >= 4.0 * stood && 2 * counters > thrown,
+            "{counters} counters of {thrown} punches, {down:.0} s on the floor: {tallies:?}"
         );
-        assert!(sum(|tally| tally.clean[RIGHT]) >= 4 * BOUTS, "{tallies:?}");
+        let clean = sum(|tally| tally.clean[RIGHT]);
+        assert!(
+            f64::from(clean) >= 4.0 * stood,
+            "{clean} landed: {tallies:?}"
+        );
     }
 
     /// A careful player, who punches about once a second and makes room when

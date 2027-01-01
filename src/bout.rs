@@ -37,7 +37,7 @@ pub const COUNTING_KICK: f64 = 60.0;
 /// driven in by then: 50 ms, in which a kick does nearly all it does. A foot is as long as
 /// a belly is high: in one bout of 2027-01-01 three of five kicks touched the shorts
 /// first, and two of those folded the other over his belly.
-const JUDGED_AFTER: u32 = 3;
+pub const JUDGED_AFTER: u32 = 3;
 
 /// Says which blows are judged to have landed, and on what: a punch, and a kick to the
 /// head, as they touch, and a kick to the body once it shows what it did.

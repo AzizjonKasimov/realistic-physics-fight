@@ -249,6 +249,54 @@ mod tests {
         (hits, ends)
     }
 
+    /// Every frame shows the fighters as they stand, a step ago at the most, and no moment
+    /// long gone. The picture that holds on a kick's touch showed the last punch's, for five
+    /// frames and up to a metre from where the two were by then, while the engine kept a
+    /// moment of a fist's touch alone (the user, 2027-01-01: "when the opponent fighter is
+    /// knocked and I continue kicking then there is some frame cuts happening ... or
+    /// glitches").
+    #[test]
+    fn every_frame_shows_the_fight_as_it_is() {
+        let hips = |game: &Game| {
+            [LEFT, RIGHT].map(|fighter| {
+                let mine = |bone: &&rp::BoneSegment| {
+                    bone.part == rp::BonePart::Pelvis && bone.body as usize == fighter
+                };
+                let pelvis = game.world.bones().iter().find(mine);
+                pelvis.expect("a fighter has a pelvis").a
+            })
+        };
+        let players = [Player::Kicker, Player::Kickboxer, Player::Presser];
+        let held = std::thread::scope(|scope| {
+            let played = players.map(|player| {
+                scope.spawn(move || {
+                    let (rules, materials) = (Rules::default(), rp::Materials::default());
+                    let game = Game::against(style::ALL[0], 7, Level::Normal, rules, materials);
+                    let mut held = 0;
+                    watch_live(game, player, 7, 20.0, 1.0 / 60.0, |game| {
+                        let drawn = hips(game);
+                        game.restore();
+                        let holds = game.impact.showing() == Some(Kind::Touch);
+                        held += u32::from(holds);
+                        for (p, q) in drawn.into_iter().zip(hips(game)) {
+                            let off = (p.x - q.x).hypot(p.y - q.y) * game.world.mm_per_px() / 10.0;
+                            assert!(
+                                off < 15.0,
+                                "{player:?}: drawn {off:.0} cm off at step {:.1}, {}",
+                                game.shown_at(),
+                                if holds { "held on a touch" } else { "going on" }
+                            );
+                        }
+                    });
+                    held
+                })
+            });
+            played.map(|fight| fight.join().expect("a fight drawn as it is"))
+        });
+        assert!(held[0] > 0, "no kick's touch held the picture");
+        assert!(held[2] > 0, "no punch's touch held the picture");
+    }
+
     /// Each hard hit is seen once, slowly, from before its fist or foot touches: the
     /// screen had come to its touch at the most, not past the step it landed
     /// in, when the picture cut back to where the fist was on its way; it comes
@@ -263,22 +311,25 @@ mod tests {
             knockout_more_seconds: 0.0,
             ..rp::Materials::default()
         };
+        // (He gets out of the way of most hard kicks, so more than one fight is watched for one.)
         let fights = [
-            (rp::Materials::default(), Player::Presser),
-            (easy, Player::Presser),
-            (rp::Materials::default(), Player::Kicker),
+            (rp::Materials::default(), Player::Presser, 7),
+            (easy, Player::Presser, 7),
+            (rp::Materials::default(), Player::Kicker, 7),
+            (rp::Materials::default(), Player::Kicker, 8),
+            (rp::Materials::default(), Player::Kicker, 9),
         ];
         let shown = std::thread::scope(|scope| {
-            let played = fights.map(|(materials, player)| {
-                scope.spawn(move || hard_hits(materials, player, 7, 26.0).0)
+            let played = fights.map(|(materials, player, seed)| {
+                scope.spawn(move || hard_hits(materials, player, seed, 26.0).0)
             });
             played.map(|fight| fight.join().expect("a fight played through"))
         });
         assert!(!shown[0].is_empty(), "no hard hit in the first fight");
         assert!(
-            shown[2].iter().any(|hit| hit.kick),
-            "no hard kick in the third: {:?}",
-            shown[2]
+            shown[2..].iter().flatten().any(|hit| hit.kick),
+            "no hard kick in the fights of one who kicks: {:?}",
+            &shown[2..]
         );
         assert!(
             shown[1].iter().any(|hit| hit.out),
