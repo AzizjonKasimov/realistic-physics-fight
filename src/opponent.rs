@@ -122,6 +122,7 @@ impl Level {
                 read_step: 0.45,
                 counter: 0.30,
                 cover_up: 0.35,
+                storm_cover: 0.5,
                 guard: 0.12,
                 attack_gap: (1.0, 2.2),
                 combo: 0.10,
@@ -137,6 +138,7 @@ impl Level {
                 read_step: 0.70,
                 counter: 0.55,
                 cover_up: 0.55,
+                storm_cover: 0.85,
                 guard: 0.25,
                 attack_gap: (0.9, 2.0),
                 combo: 0.25,
@@ -152,6 +154,7 @@ impl Level {
                 read_step: 0.85,
                 counter: 0.75,
                 cover_up: 0.75,
+                storm_cover: 0.97,
                 guard: 0.40,
                 attack_gap: (0.4, 1.1),
                 combo: 0.40,
@@ -181,6 +184,10 @@ struct Traits {
     /// The chance it covers up after it is hit, against the second punch of a
     /// pair, or against a kick it sees coming.
     cover_up: f64,
+    /// The chance it goes behind its block for each punch it notices of one who throws
+    /// punch after punch, whatever its style: a style that hardly covered up in them lost
+    /// every bout to a player who only hammered PUNCH (2027-01-02).
+    storm_cover: f64,
     /// The chance that, with nothing else to do in reach, it keeps its block up
     /// for a while.
     guard: f64,
@@ -207,12 +214,11 @@ struct Traits {
 
 /// Farther apart than this, in body heights between where their feet stand,
 /// the fighters' punches fall short: from here on hardly one in five landed
-/// (2026-12-21). This and the distances below are 0.04 less than they were on
-/// stiff feet: on whole ones the fighters hold their hips and shoulders 7 cm
-/// further back over their feet between them, and their farthest jab and cross
-/// land from 0.59 and 0.56, not 0.63 and 0.62 (the engine's `print_reach`,
-/// 2026-12-24).
-pub const REACH: f64 = 0.56;
+/// (2026-12-21). The fists of the AI that kicks, blocks and punches with the arm it picks
+/// land from 0.66 and 0.64, at 8 m/s and more from 0.61 (the engine's `print_reach`,
+/// 2027-01-02), not from 0.59 and 0.56: at 0.56 here, nearly half of the hits on an
+/// opponent came from where it thought itself out of reach. Measure it anew for each new AI.
+pub const REACH: f64 = 0.62;
 /// From how near to how far apart a kick is worth a try, in body heights: in
 /// 100 random fights 53 to 81 of 100 kicks from there landed, and from farther
 /// out 42 and fewer (the engine's `print_kicks_in_fights`, 2027-01-01). Nearer,
@@ -285,7 +291,7 @@ const STEP_SECONDS: f64 = 1.0 / 60.0;
 const PRESSURE_SECONDS: f64 = 3.0;
 /// Where an opponent who lurks out of reach waits, in body heights: from
 /// farther he comes nearer first, and one step in from there is in reach.
-const LURKS_AT: f64 = 0.74;
+const LURKS_AT: f64 = 0.80;
 /// How soon he steps out again once a player has followed him into reach, in
 /// seconds, on average.
 const SLIPS_SECONDS: f64 = 0.45;
@@ -309,7 +315,7 @@ const GATHERS: (f64, f64) = (2.4, 0.35);
 /// so many seconds, and from farther than `FEINT_REACH` it steps in first.
 const FEINT_SHARE: f64 = 0.25;
 const FEINT_SECONDS: f64 = 0.4;
-const FEINT_REACH: f64 = 0.54;
+const FEINT_REACH: f64 = 0.60;
 
 /// How long it keeps the other fighter's punches in mind to tell a flurry,
 /// in seconds, and how many set off in that long make one: two a second,
@@ -317,8 +323,17 @@ const FEINT_REACH: f64 = 0.54;
 /// minute; Davis et al. 2015).
 const FLURRY_SECONDS: f64 = 2.0;
 const FLURRY_PUNCHES: usize = 4;
-/// How much likelier it covers up against a punch of a flurry than after a single hit.
-const FLURRY_COVER: f64 = 1.6;
+/// How much sooner it kicks at one who flurries, from out of his fists' reach.
+const KICKS_A_FLURRY: f64 = 3.0;
+/// From how far, at the nearest, in body heights.
+const KICKS_A_FLURRY_FROM: f64 = 0.57;
+/// Into a flurry it steps with its block up as it comes into reach, so long after the step
+/// is asked for, and behind it goes back after each blow of its own, for so long each
+/// time, the shortest and the longest, in seconds. Walking in to punch, and open after it,
+/// it took two or three punches each time, and one who stood and hammered PUNCH won 11 of
+/// 11 bouts, 18 hits to 4 (2027-01-02).
+const COMES_IN_COVERED: f64 = 0.15;
+const BEHIND_ITS_BLOCK: (f64, f64) = (0.7, 1.3);
 /// How long, at most, it waits out of reach of a tired fighter's flurry
 /// before stepping in to pick its punches, in seconds: longer at lower
 /// levels, which press less.
@@ -731,15 +746,17 @@ impl Opponent {
         } else if their_punch && in_reach && self.notices() {
             if self.flurrying() && self.kicks(now, MEETS_WITH_KICK) {
                 self.kick_in(0.0);
-            } else if storm && self.chance(self.traits.outlast) {
+                self.goes_behind_its_block();
+            } else if self.makes_room_for(now) && self.chance(self.traits.outlast) {
                 self.outlast(me);
             } else if !storm && self.counter(now, me) {
                 // Too late for this punch: it punches back while that arm is
                 // out.
+                self.goes_behind_its_block();
             } else if self.flurrying() {
                 // Behind its block between counters while a flurry lasts.
-                if self.chance((FLURRY_COVER * self.traits.cover_up).min(1.0)) {
-                    self.cover_up(0.7, 1.3);
+                if self.chance(self.traits.storm_cover) {
+                    self.cover_up(BEHIND_ITS_BLOCK.0, BEHIND_ITS_BLOCK.1);
                 }
             } else if self.chance(self.traits.cover_up * 0.6) {
                 // Or it covers up against the next.
@@ -832,8 +849,14 @@ impl Opponent {
         true
     }
 
-    /// How far he has learnt to kick back at one who kicks and kicks, from 0 to 1.
+    /// How far he has learnt to kick back at one who kicks and kicks, from 0 to 1, or to kick
+    /// at one who throws punch after punch: 24 of 29 kicks at such a one landed, his arms being
+    /// out, and half of them counted, where his own punches were traded one for one
+    /// (`print_bouts`, 2027-01-02).
     fn learnt(&self) -> f64 {
+        if self.flurrying() {
+            return 1.0;
+        }
         (self.kicked_at / KICKS_TO_LEARN).min(1.0)
     }
 
@@ -846,8 +869,11 @@ impl Opponent {
             own => own.max(self.learnt() * KICKS_BACK),
         };
         let chance = style * self.traits.kicks * times;
+        // (At one who flurries he kicks from where the fists hardly reach him meanwhile.)
+        let near = self.flurrying() && seen.apart < KICKS_A_FLURRY_FROM;
         // (One who never kicks draws nothing for it.)
         chance > 0.0
+            && !near
             && kick_lands(seen)
             && self.clock >= self.next_kick
             && self.chance(chance.min(0.95))
@@ -881,6 +907,13 @@ impl Opponent {
             self.decide(wait, Planned::Make(Move::Punch));
             self.next_counter = self.clock + self.between(self.traits.counter_gap);
         }
+    }
+
+    /// Whether it makes room for the fighter it sees: for one who flurries and can tire, if
+    /// it ever gives ground. Punch for punch with one who never stops it takes as many as it
+    /// lands, and a kick reaches farther than his fists.
+    fn makes_room_for(&self, seen: Sight) -> bool {
+        self.flurrying() && !seen.tireless && self.style.yields > 0.0
     }
 
     /// Whether the other fighter is throwing punch after punch: a flurry.
@@ -931,6 +964,25 @@ impl Opponent {
         }
         if self.chance(self.style.leaves) {
             self.decide(at - 0.1, Planned::Make(Move::StepOut));
+        }
+    }
+
+    /// Into a flurry: a step in, its block up as it comes into reach, at its level's chance to
+    /// think of it. It picks its punches from behind it (`take_in`).
+    fn step_in_covered(&mut self) -> Move {
+        if self.chance(self.traits.storm_cover) {
+            let seconds = self.between(BEHIND_ITS_BLOCK);
+            self.decide(COMES_IN_COVERED, Planned::Cover(seconds));
+        }
+        Move::StepIn
+    }
+
+    /// In a flurry, its blow decided on, it goes back behind its block as that goes out, at its
+    /// level's chance to think of it.
+    fn goes_behind_its_block(&mut self) {
+        if self.flurrying() && self.chance(self.traits.storm_cover) {
+            let seconds = self.between(BEHIND_ITS_BLOCK);
+            self.decide(0.1, Planned::Cover(seconds));
         }
     }
 
@@ -1011,22 +1063,22 @@ impl Opponent {
             return self.over_him(dt, seen);
         }
         if seen.apart > REACH {
-            if self.kicks(seen, dt / KICKS_SECONDS) {
+            let flurry = self.makes_room_for(seen);
+            let often = if flurry { KICKS_A_FLURRY } else { 1.0 };
+            if self.kicks(seen, often * dt / KICKS_SECONDS) {
                 self.kick_in(0.0);
+                self.goes_behind_its_block();
                 return None;
             }
             // Out of a flurry's reach, it waits for the flurry to end, or,
             // once the fighter throwing it has tired, steps in now and then
             // to pick its punches, at its level's `press`.
-            if self.outlasting {
+            if self.outlasting || flurry {
+                // (From farther than a kick reaches, it comes as near as that.)
                 let picks = seen.their_tiredness >= TIRED
                     && self.chance(dt * self.traits.press / PICK_SECONDS);
-                if picks {
-                    // In with a punch, thrown once the step is done.
-                    let wait = self.between(PICK_PUNCH_SECONDS);
-                    self.decide(wait, Planned::Make(Move::Punch));
-                }
-                return picks.then_some(Move::StepIn);
+                let far = seen.apart > KICKS.1 && self.chance(dt / 0.25);
+                return (picks || far).then(|| self.step_in_covered());
             }
             let they_come = seen.them.step.is_some_and(|step| step.forward);
             if let Some(lurks) = self.lurks().filter(|_| seen.apart <= LURKS_AT) {
@@ -1045,7 +1097,11 @@ impl Opponent {
                 }
                 return Some(Move::StepIn);
             }
-            return (!they_come && self.chance(dt / 0.25)).then_some(Move::StepIn);
+            let comes = !they_come && self.chance(dt / 0.25);
+            if comes && self.flurrying() {
+                return Some(self.step_in_covered());
+            }
+            return comes.then_some(Move::StepIn);
         }
         if self.lurks().is_some() && me.room_behind && self.chance(dt / SLIPS_SECONDS) {
             return Some(Move::StepOut);
@@ -1621,8 +1677,9 @@ mod tests {
     }
 
     /// It holds its block now and then for no reason, more the harder its level, and for much of
-    /// a flurry (the hard one steps out of it instead); it throws nothing meanwhile; and the one who
-    /// always comes closer holds it less than the plain one does.
+    /// a flurry (the hard one steps out of it instead); it throws nothing meanwhile. The one who
+    /// always comes closer holds it less than the plain one does, but in a flurry every one of
+    /// the six does for a good part of it.
     #[test]
     fn it_blocks_more_the_harder_it_is() {
         let share = |level: Level, who: Style, sights: &[Sight]| {
@@ -1646,7 +1703,13 @@ mod tests {
             } else {
                 assert!(shares.iter().all(|share| (0.2..0.7).contains(share)));
             }
-            assert!(share(Level::Hard, bold, &sights) < shares[2]);
+            if calm {
+                assert!(share(Level::Hard, bold, &sights) < shares[2]);
+            } else {
+                let each = style::ALL.map(|who| share(Level::Hard, who, &sights));
+                println!("{each:.2?} of a flurry, each on hard");
+                assert!(each.iter().all(|share| *share > 0.2), "{each:.2?}");
+            }
         }
     }
 
@@ -1737,7 +1800,7 @@ mod tests {
             stepped_in == 0 && 8 * shown > punches && 2 * shown < punches,
             "in close: {shown} feints, {stepped_in} with a step in, {punches} punches"
         );
-        let (shown, stepped_in, _) = feints(0.55);
+        let (shown, stepped_in, _) = feints(0.5 * (FEINT_REACH + REACH));
         assert!(
             shown > 0 && stepped_in == shown,
             "farther out: {shown} feints, {stepped_in} with a step in"

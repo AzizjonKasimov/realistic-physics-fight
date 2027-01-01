@@ -319,6 +319,10 @@ mod tests {
             (rp::Materials::default(), Player::Kicker, 7),
             (rp::Materials::default(), Player::Kicker, 8),
             (rp::Materials::default(), Player::Kicker, 9),
+            (rp::Materials::default(), Player::Kicker, 10),
+            (rp::Materials::default(), Player::Kicker, 11),
+            (rp::Materials::default(), Player::Kicker, 12),
+            (rp::Materials::default(), Player::Kicker, 13),
         ];
         let shown = std::thread::scope(|scope| {
             let played = fights.map(|(materials, player, seed)| {

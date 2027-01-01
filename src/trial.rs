@@ -919,8 +919,21 @@ pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rul
                     .world
                     .fighter_stamina(punch.by)
                     .map_or([1.0; 2], |left| left.arms);
+                // What the one struck was doing.
+                let his = game.world.fighter_doing(punch.on).unwrap_or_default();
+                let doing = match his {
+                    _ if game.world.knocked_out(punch.on) => "out",
+                    _ if his.fallen => "down",
+                    _ if his.kick.is_some() => "kicking",
+                    _ if his.punch.is_some() => "punching",
+                    _ if his.blocking => "blocking",
+                    _ if his.step.is_some_and(|step| step.forward) => "stepping in",
+                    _ if his.step.is_some() => "stepping back",
+                    _ if game.world.winded(punch.on).is_some() => "winded",
+                    _ => "standing",
+                };
                 println!(
-                    "landing {clock:.2} {} {} on {:?} {:.2} m/s {:.2} kg key {:.3} s ago from {from:.3} now {:.3} arms {:.2} {:.2}",
+                    "landing {clock:.2} {} {} on {:?} {:.2} m/s {:.2} kg key {:.3} s ago from {from:.3} now {:.3} arms {:.2} {:.2}, {doing}{}",
                     if punch.by == LEFT { "P" } else { "O" },
                     format!("{:?}", punch.kind).to_lowercase(),
                     punch.struck,
@@ -930,6 +943,7 @@ pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rul
                     game.apart(),
                     arms[0],
                     arms[1],
+                    if bout::counts(punch) { ", counted" } else { "" },
                 );
             }
             if punch.kind == rp::PunchKind::Kick {
