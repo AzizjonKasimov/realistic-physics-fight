@@ -84,7 +84,8 @@ impl Rewind {
     /// kick is far enough on its way, and it is `worth` one.
     pub fn watch(&mut self, world: &rp::World, foley: &Foley, step: u64, told: Told, worth: bool) {
         let asked = [LEFT, RIGHT].map(|by| {
-            let punches = |made: rp::Move| matches!(made, rp::Move::Jab | rp::Move::Cross);
+            let punches =
+                |made: rp::Move| matches!(made, rp::Move::Punch | rp::Move::Jab | rp::Move::Cross);
             (told.moves.iter()).any(|&(who, made)| who == by && punches(made))
         });
         self.told.push_back((step, told));

@@ -2,12 +2,13 @@
 //! (`page::pads`, through the browser's Gamepad API) and the game turns what
 //! is held on it into the fighters' moves, as `controls.rs` turns the keys.
 //!
-//! The D-pad or the left stick steps toward the other fighter and away from
-//! it; held, it keeps stepping, a step at a time. The left trigger (L2, LT)
-//! jabs with the front hand and the right trigger (R2, RT) crosses with the
-//! back hand, as the left face button (square, X) and the top one (triangle,
-//! Y) do too (the user's choice, 2026-11-17, after playing: the triggers are
-//! the two fists). The button over either trigger (R1 or L1, RB or LB) kicks.
+//! The D-pad or the left stick steps the way it is pushed, left or right on the
+//! screen; held, it keeps stepping, a step at a time. Either trigger (R2 or L2, RT
+//! or LT) punches, and so does the left face button (square, X): the triggers are
+//! the two fists (the user's choice, 2026-11-17, after playing), and since one
+//! punch is one button (2027-01-01) either throws the arm his AI takes. The button
+//! over the right trigger (R1, RB) kicks, as the top face button (triangle, Y) does,
+//! and the one over the left trigger (L1, LB) blocks for as long as it is held.
 //! The start button (OPTIONS, MENU) pauses. Once a fight is over the bottom
 //! face button (cross, A) fights again and the right one (circle, B) keeps
 //! fighting: so neither kicks, or a kick asked for at the last bell would
@@ -99,20 +100,12 @@ impl PadKind {
         }
     }
 
-    /// The names printed on its triggers, which jab and cross.
-    pub fn jab_name(self) -> &'static str {
-        match self {
-            PadKind::Xbox => "LT",
-            PadKind::PlayStation | PadKind::Other => "L2",
-            PadKind::Phone => "JAB",
-        }
-    }
-
-    pub fn cross_name(self) -> &'static str {
+    /// The name printed on its right trigger, which punches, as the left one does.
+    pub fn punch_name(self) -> &'static str {
         match self {
             PadKind::Xbox => "RT",
             PadKind::PlayStation | PadKind::Other => "R2",
-            PadKind::Phone => "CROSS",
+            PadKind::Phone => "PUNCH",
         }
     }
 
@@ -122,6 +115,15 @@ impl PadKind {
             PadKind::Xbox => "RB",
             PadKind::PlayStation | PadKind::Other => "R1",
             PadKind::Phone => "KICK",
+        }
+    }
+
+    /// The name printed on the button over its left trigger, which blocks.
+    pub fn block_name(self) -> &'static str {
+        match self {
+            PadKind::Xbox => "LB",
+            PadKind::PlayStation | PadKind::Other => "L1",
+            PadKind::Phone => "BLOCK",
         }
     }
 }
@@ -278,12 +280,14 @@ struct Seen {
 /// What the controllers ask for this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PadIntents {
-    /// The strikes pressed for, by fighter, in [`Act::ALL`]'s order; a step
-    /// is asked for by `walks`.
+    /// The strikes and the block pressed for, by fighter, in [`Act::ALL`]'s
+    /// order; a step is asked for by `walks`.
     pub acts: [[bool; Act::COUNT]; 2],
-    /// A step held toward the other fighter, and one away from it, by
-    /// fighter: the fighter keeps stepping while it is held.
+    /// A step held to the left, and one to the right, by fighter: the fighter
+    /// keeps stepping while it is held.
     pub walks: [[bool; 2]; 2],
+    /// The block held, by fighter.
+    pub blocks: [bool; 2],
     pub pause: bool,
     /// The bottom face button was pressed: once a fight is over, the next.
     pub again: bool,
@@ -349,18 +353,15 @@ impl Pads {
                 seen.fighter = 1 - seen.fighter;
             }
             let fighter = seen.fighter;
-            // Toward the other fighter is right for the left fighter.
-            let (toward, away) = if fighter == LEFT {
-                (ways.right, ways.left)
-            } else {
-                (ways.left, ways.right)
-            };
             let acts = &mut intents.acts[fighter];
-            acts[Act::Jab.index()] |= pressed(standard::L2) || pressed(standard::LEFT);
-            acts[Act::Cross.index()] |= pressed(standard::R2) || pressed(standard::TOP);
-            acts[Act::Kick.index()] |= pressed(standard::R1) || pressed(standard::L1);
-            intents.walks[fighter][0] |= toward;
-            intents.walks[fighter][1] |= away;
+            acts[Act::Punch.index()] |= [standard::L2, standard::R2, standard::LEFT]
+                .into_iter()
+                .any(pressed);
+            acts[Act::Kick.index()] |= pressed(standard::R1) || pressed(standard::TOP);
+            acts[Act::Block.index()] |= pressed(standard::L1);
+            intents.blocks[fighter] |= down(standard::L1);
+            intents.walks[fighter][0] |= ways.left;
+            intents.walks[fighter][1] |= ways.right;
             intents.pause |= pressed(standard::START);
             intents.again |= pressed(standard::BOTTOM);
             intents.keep |= pressed(standard::RIGHT);
@@ -484,8 +485,7 @@ pub mod tests {
     /// A phone plays the fighter the page gave it, even as the first
     /// controller seen, and a controller then takes the other fighter; the
     /// phone follows the page when it gives it the other one. Its presses
-    /// play its fighter, toward the other fighter being left for the right
-    /// fighter, but never count as a controller's, and nothing on it
+    /// play its fighter, but never count as a controller's, and nothing on it
     /// switches it.
     #[test]
     fn a_phone_plays_the_fighter_the_page_gave_it() {
@@ -502,11 +502,8 @@ pub mod tests {
             phone(32, RIGHT, &[standard::LEFT, standard::PAD_LEFT]),
             xbox,
         ]);
-        assert!(intents.acts[RIGHT][Act::Jab.index()]);
-        assert!(
-            intents.walks[RIGHT][0],
-            "it did not step in toward the left"
-        );
+        assert!(intents.acts[RIGHT][Act::Punch.index()]);
+        assert!(intents.walks[RIGHT][0], "it did not step to the left");
         assert_eq!(
             intents.used,
             [None, None],
@@ -524,15 +521,16 @@ pub mod tests {
     fn a_trigger_pulls_past_half_and_lets_go_below_a_third() {
         let mut pads = Pads::default();
         let at = |pull: f32| pulled(pad(0, PadKind::PlayStation, &[], STILL), [pull, 0.0]);
-        let jabs = |pads: &mut Pads, pull: f32| pads.read(&[at(pull)]).acts[LEFT][Act::Jab.index()];
-        assert!(!jabs(&mut pads, 0.45));
-        assert!(jabs(&mut pads, 0.55));
-        assert!(!jabs(&mut pads, 0.4), "held, it jabbed again");
-        assert!(!jabs(&mut pads, 0.6), "never let go, it jabbed again");
-        assert!(!jabs(&mut pads, 0.2));
+        let punches =
+            |pads: &mut Pads, pull: f32| pads.read(&[at(pull)]).acts[LEFT][Act::Punch.index()];
+        assert!(!punches(&mut pads, 0.45));
+        assert!(punches(&mut pads, 0.55));
+        assert!(!punches(&mut pads, 0.4), "held, it punched again");
+        assert!(!punches(&mut pads, 0.6), "never let go, it punched again");
+        assert!(!punches(&mut pads, 0.2));
         assert!(
-            jabs(&mut pads, 0.9),
-            "let go and pulled again, it did not jab"
+            punches(&mut pads, 0.9),
+            "let go and pulled again, it did not punch"
         );
     }
 
@@ -588,11 +586,11 @@ pub mod tests {
     fn the_stick_pushes_past_half_and_lets_go_near_the_middle() {
         let mut pads = Pads::default();
         let at = |across: f32| pad(0, PadKind::Xbox, &[], [across, 0.0, 0.0, 0.0]);
-        let steps_in = |pads: &mut Pads, across: f32| pads.read(&[at(across)]).walks[LEFT][0];
-        assert!(!steps_in(&mut pads, 0.45));
-        assert!(steps_in(&mut pads, 0.6));
-        assert!(steps_in(&mut pads, 0.4), "let go at 0.4");
-        assert!(!steps_in(&mut pads, 0.3));
-        assert!(!steps_in(&mut pads, 0.45), "pushed again at 0.45");
+        let steps = |pads: &mut Pads, across: f32| pads.read(&[at(across)]).walks[LEFT][1];
+        assert!(!steps(&mut pads, 0.45));
+        assert!(steps(&mut pads, 0.6));
+        assert!(steps(&mut pads, 0.4), "let go at 0.4");
+        assert!(!steps(&mut pads, 0.3));
+        assert!(!steps(&mut pads, 0.45), "pushed again at 0.45");
     }
 }

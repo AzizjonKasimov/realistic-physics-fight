@@ -3,14 +3,19 @@
 //! than by one that happened to be watched: `cargo test --release
 //! print_framing -- --ignored --nocapture` (how large the fighters are drawn
 //! on a PC and on phones, and how much of them is hidden), `print_hits` (how
-//! hard punches land and how often a really hard one comes), and
-//! `print_sameness` (how much one fight differs from the next). `RP_BOUTS=N`
-//! plays N seeds of each (default 4), of `RP_SECONDS=S` (default 60).
+//! hard punches land and how often a really hard one comes),
+//! `print_sameness` (how much one fight differs from the next),
+//! `print_steps` (how far and how fast a step held carries a fighter), and
+//! `print_over_one_down` (what a player does to a man he has knocked down by holding
+//! RIGHT, or by hammering PUNCH or KICK), both with `RP_AIS` for a training run's
+//! AIs. `RP_BOUTS=N` plays N seeds of each (default 4), of `RP_SECONDS=S` (default
+//! 60).
 
 use realistic_physics as rp;
 use rp::scenarios::SCENARIO_WIDTH;
 
 use crate::bout::Rules;
+use crate::controls::Act;
 use crate::game::{Game, LEFT, RIGHT};
 use crate::hud::Layout;
 use crate::impact::{Kind, HARD};
@@ -90,6 +95,225 @@ fn at(list: &mut [f64], share: f64) -> f64 {
 
 fn mean(list: &[f64]) -> f64 {
     list.iter().sum::<f64>() / list.len().max(1) as f64
+}
+
+/// How far RIGHT and then LEFT, held, carry the left fighter, second by second, while
+/// the other stands before him.
+#[test]
+#[ignore = "prints how a held step carries a fighter; run with --ignored --nocapture"]
+fn print_steps() {
+    if let Ok(folder) = std::env::var("RP_AIS") {
+        rp::use_ais_from(std::path::Path::new(&folder)).expect("RP_AIS names a run's ais folder");
+    }
+    for seed in 1..=number("RP_BOUTS", 4.0) as u64 {
+        let mut game = Game::with(
+            seed,
+            Level::Normal,
+            one_round(60.0),
+            rp::Materials::default(),
+        );
+        let mut told = Vec::new();
+        for step in 0..70 + 10 * seed as usize + 900 {
+            game.second_player_joins();
+            let held = step.saturating_sub(70 + 10 * seed as usize);
+            game.walk(LEFT, held > 300, (1..=300).contains(&held));
+            game.step();
+            if held % 60 == 0 && held > 0 || held == 1 {
+                told.push(format!("{:+.2}", game.stands(LEFT)));
+            }
+        }
+        println!(
+            "RIGHT held for five seconds, then LEFT for ten, each second: {}",
+            told.join(" ")
+        );
+    }
+}
+
+/// How long the two stand in one another, both on their feet with their hips less than a
+/// quarter of a body height apart, in bouts of every scripted player; and how long a
+/// fighter who is down takes to stand from when his muscles are his own again, by
+/// whether the other was before him or behind his back.
+#[test]
+#[ignore = "prints how long two fighters stand in one another; run with --ignored --nocapture"]
+fn print_in_one_another() {
+    if let Ok(folder) = std::env::var("RP_AIS") {
+        rp::use_ais_from(std::path::Path::new(&folder)).expect("RP_AIS names a run's ais folder");
+    }
+    let players = [
+        Player::Idle,
+        Player::Boxer,
+        Player::Spammer,
+        Player::Presser,
+        Player::Kicker,
+        Player::Kickboxer,
+    ];
+    let bouts: Vec<_> = players
+        .into_iter()
+        .flat_map(|player| {
+            (1..=number("RP_BOUTS", 4.0) as u64)
+                .map(move |seed| (style::PLAIN, Level::Normal, player, seed))
+        })
+        .collect();
+    #[derive(Default)]
+    struct Kept {
+        steps: u32,
+        inside: u32,
+        now: u32,
+        longest: u32,
+        times: u32,
+        /// How long each fighter has been getting up, how long of it with the other behind
+        /// him, and what came of it each time, in steps.
+        rising: [(u32, u32); 2],
+        rises: Vec<(u32, bool)>,
+    }
+    let kept = play_each(&bouts, |game, kept: &mut Kept| {
+        let up = ![LEFT, RIGHT]
+            .map(|fighter| game.world.fighter_fallen(fighter))
+            .contains(&true);
+        let inside = up && game.apart().abs() < 0.25;
+        kept.steps += 1;
+        kept.inside += u32::from(inside);
+        kept.now = if inside { kept.now + 1 } else { 0 };
+        kept.times += u32::from(kept.now == 30);
+        kept.longest = kept.longest.max(kept.now);
+        for fighter in [LEFT, RIGHT] {
+            let world = &game.world;
+            if world.fighter_fallen(fighter) && !world.knocked_out(fighter) {
+                let behind = world.other_ahead(fighter).is_some_and(|ahead| ahead < 0.0);
+                kept.rising[fighter].0 += 1;
+                kept.rising[fighter].1 += u32::from(behind);
+            } else if !world.fighter_fallen(fighter) && kept.rising[fighter].0 > 0 {
+                let (took, behind) = std::mem::take(&mut kept.rising[fighter]);
+                kept.rises.push((took, 2 * behind > took));
+            }
+        }
+    });
+    let mut rises: [Vec<u32>; 2] = Default::default();
+    for &(took, behind) in kept.iter().flat_map(|kept| &kept.rises) {
+        rises[usize::from(behind)].push(took);
+    }
+    for (where_, times) in ["before him", "behind him"].iter().zip(&mut rises) {
+        times.sort_unstable();
+        let at = |share: f64| {
+            let last = times.len().saturating_sub(1) as f64;
+            times.get((share * last) as usize).copied().unwrap_or(0) as f64 / 60.0
+        };
+        println!(
+            "the other {where_}: {} times up, after {:.1} s at the middle, {:.1} s one time in ten, {:.1} s the longest",
+            times.len(),
+            at(0.5),
+            at(0.9),
+            at(1.0)
+        );
+    }
+    for (slot, player) in players.iter().enumerate() {
+        let of = bouts.len() / players.len();
+        let his = &kept[slot * of..(slot + 1) * of];
+        println!(
+            "{player:?}: {:.1}% of the time in one another, {} times for half a second or more, {:.1} s the longest",
+            100.0 * his.iter().map(|kept| kept.inside).sum::<u32>() as f64
+                / his.iter().map(|kept| kept.steps).sum::<u32>().max(1) as f64,
+            his.iter().map(|kept| kept.times).sum::<u32>(),
+            his.iter().map(|kept| kept.longest).max().unwrap_or(0) as f64 / 60.0
+        );
+    }
+}
+
+/// What the left fighter's player does over the right one, knocked down by a punch, in the
+/// eight seconds after: RIGHT held, PUNCH hammered, or KICK hammered. Each line tells
+/// when he got past, whether he fell, what landed, and every half second where each of
+/// them is (`v` one who is down).
+#[test]
+#[ignore = "prints what a player does over a man who is down; run with --ignored --nocapture"]
+fn print_over_one_down() {
+    if let Ok(folder) = std::env::var("RP_AIS") {
+        rp::use_ais_from(std::path::Path::new(&folder)).expect("RP_AIS names a run's ais folder");
+    }
+    for pressed in [Act::Right, Act::Punch, Act::Kick] {
+        let tries: Vec<String> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..number("RP_BOUTS", 4.0) as usize)
+                .map(|wait| scope.spawn(move || over_one_down(pressed, 7 * wait)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("a try went wrong"))
+                .collect()
+        });
+        println!("{pressed:?}:\n{}", tries.join("\n"));
+    }
+}
+
+/// One try of `print_over_one_down`, the punch thrown `wait` steps later than it might be.
+fn over_one_down(pressed: Act, wait: usize) -> String {
+    let easy = rp::Materials {
+        knockout_turn: 10.0,
+        ..rp::Materials::default()
+    };
+    let mut game = Game::with(1 + wait as u64, Level::Normal, one_round(60.0), easy);
+    for step in 0..70 + 5 * 60 + wait {
+        game.second_player_joins();
+        let walks = step > 70 && game.apart() > REACH - 0.04;
+        game.walk(
+            if wait % 2 == 0 { RIGHT } else { LEFT },
+            walks && wait % 2 == 0,
+            walks && wait % 2 == 1,
+        );
+        game.step();
+    }
+    game.walk(LEFT, false, false);
+    game.walk(RIGHT, false, false);
+    let mut waited = 0;
+    while !game.world.knocked_out(RIGHT) {
+        game.second_player_joins();
+        if waited % 40 == 0 {
+            game.press(LEFT, Act::Punch);
+        }
+        game.step();
+        waited += 1;
+        if waited > 300 {
+            return "  no punch knocked him out".to_string();
+        }
+    }
+    let limit = rp::Materials::default().knockout_turn.to_string();
+    game.world.set_setting("knockout_turn", &limit).unwrap();
+    let (mut past, mut fell, mut told) = (None, false, Vec::new());
+    let mut landed = 0;
+    for step in 0..8 * 60 {
+        game.second_player_joins();
+        match pressed {
+            Act::Right => game.walk(LEFT, false, past.is_none()),
+            act => game.press(LEFT, act),
+        }
+        game.step();
+        fell |= game.world.fighter_fallen(LEFT);
+        landed += game
+            .judge
+            .landed()
+            .iter()
+            .filter(|blow| blow.by == LEFT)
+            .count();
+        if past.is_none() && game.faces(LEFT) < 0.0 {
+            past = Some(step as f64 / 60.0);
+        }
+        if step % 30 == 0 {
+            let place = |fighter| {
+                let down = game.world.fighter_fallen(fighter);
+                format!(
+                    "{:+.2}{}",
+                    game.stands(fighter),
+                    if down { "v" } else { "" }
+                )
+            };
+            told.push(format!("{}/{}", place(LEFT), place(RIGHT)));
+        }
+    }
+    format!(
+        "  past after {}, {}, {} landed; {}",
+        past.map_or("-".to_string(), |past| format!("{past:.1} s")),
+        if fell { "FELL" } else { "on his feet" },
+        landed,
+        told.join(" ")
+    )
 }
 
 /// How large the fighters are drawn over whole bouts, as shares of the

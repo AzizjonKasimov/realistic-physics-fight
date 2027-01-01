@@ -1,19 +1,22 @@
 //! The players' keys and buttons, read once a frame into what they ask for.
 //!
-//! Each fighter has five moves. Three are pressed: a jab, a cross, and a kick.
-//! Two are steps, toward the other fighter and away from it: a press takes one
-//! at once, and held, the fighter keeps stepping, a step at a time, until it is
-//! let go, on a key, a button, or a controller alike.
+//! Each fighter has five moves (the user, 2027-01-01: "I hate when games have too
+//! many buttons so maybe we can merge jab and cross buttons", "I actually meant
+//! to have a button for blocking", "rename the step in and out buttons"). Two are
+//! pressed: a punch, with the arm the AI that moves the fighter takes, and a kick.
+//! One is held: a block, which his arms hold until it is let go. Two are steps, to
+//! the left of the screen and to its right, for the fighters may change sides: a
+//! press takes one at once, and held, the fighter keeps stepping, a step at a
+//! time, until it is let go, on a key, a button, or a controller alike.
 //!
-//! The left fighter's player steps with the left hand on A and D (back, and
-//! in) and strikes with the right on J, K and L (jab, cross, kick). A second
-//! player takes the right fighter with the left and right arrows (in, and back)
-//! and comma, full stop and slash, or 1, 2 and 3 on the number pad (jab, cross,
-//! kick). On the screen the left fighter's moves are buttons too, for a mouse
-//! or for fingers: its steps at the bottom left, under a left thumb, and its
-//! jab, cross and kick at the bottom right, under a right thumb; every finger
-//! on the screen counts. Game controllers drive either fighter alongside all
-//! of these (`pads.rs`).
+//! The left fighter's player steps with the left hand on A and D (left and right)
+//! and has the right on J, K and L (punch, kick, block). A second player takes the
+//! right fighter with the left and right arrows and comma, full stop and slash, or
+//! 1, 2 and 3 on the number pad (punch, kick, block). On the screen the left
+//! fighter's moves are buttons too, for a mouse or for fingers: its steps at the
+//! bottom left, under a left thumb, and its punch, kick and block at the bottom
+//! right, under a right thumb; every finger on the screen counts. Game controllers
+//! drive either fighter alongside all of these (`pads.rs`).
 
 use macroquad::prelude::*;
 
@@ -22,23 +25,28 @@ use crate::hud::Layout;
 use crate::pads::{Pad, PadIntents, PadKind, Pads};
 
 /// A move a fighter makes once each time its key or button is pressed; a
-/// step's key or button held also keeps it stepping (`Intents::walks`).
+/// step's key or button held also keeps it stepping (`Intents::walks`), and the
+/// block's keeps its arms up (`Intents::blocks`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
-    Jab,
-    Cross,
-    /// A push kick, with whichever leg the AI that moves him chooses.
+    /// A straight punch, with whichever arm the AI that moves him chooses.
+    Punch,
+    /// A kick, with whichever leg it chooses.
     Kick,
-    /// A step toward the other fighter, and one away from it.
-    StepIn,
-    StepOut,
+    /// His arms stop what comes at him, for as long as it is held.
+    Block,
+    /// A step to the left of the screen, and one to its right, whichever way he
+    /// faces.
+    Left,
+    Right,
 }
 
 impl Act {
-    pub const ALL: [Act; 5] = [Act::Jab, Act::Cross, Act::Kick, Act::StepIn, Act::StepOut];
+    pub const ALL: [Act; 5] = [Act::Punch, Act::Kick, Act::Block, Act::Left, Act::Right];
     pub const COUNT: usize = Act::ALL.len();
     /// The ones that strike.
-    pub const STRIKES: [Act; 3] = [Act::Jab, Act::Cross, Act::Kick];
+    #[cfg(test)]
+    pub const STRIKES: [Act; 2] = [Act::Punch, Act::Kick];
 
     /// Its place in [`Act::ALL`].
     pub fn index(self) -> usize {
@@ -48,11 +56,11 @@ impl Act {
     /// The name scripts and the page know it by.
     pub fn name(self) -> &'static str {
         match self {
-            Act::Jab => "jab",
-            Act::Cross => "cross",
+            Act::Punch => "punch",
             Act::Kick => "kick",
-            Act::StepIn => "in",
-            Act::StepOut => "out",
+            Act::Block => "block",
+            Act::Left => "left",
+            Act::Right => "right",
         }
     }
 }
@@ -83,8 +91,8 @@ pub const ACT_KEYS: [[&[KeyCode]; Act::COUNT]; 2] = [
         &[KeyCode::J],
         &[KeyCode::K],
         &[KeyCode::L],
-        &[KeyCode::D],
         &[KeyCode::A],
+        &[KeyCode::D],
     ],
     [
         &[KeyCode::Comma, KeyCode::Kp1],
@@ -100,10 +108,12 @@ pub const ACT_KEYS: [[&[KeyCode]; Act::COUNT]; 2] = [
 pub struct Intents {
     /// The moves pressed for, by fighter, in [`Act::ALL`]'s order.
     pub acts: [[bool; Act::COUNT]; 2],
-    /// A step held toward the other fighter, and one away from it, by
-    /// fighter, on its key, its button, or a controller: the fighter keeps
-    /// stepping while it is held.
+    /// A step held to the left, and one to the right, by fighter, on its key,
+    /// its button, or a controller: the fighter keeps stepping while it is
+    /// held.
     pub walks: [[bool; 2]; 2],
+    /// The block held, by fighter: his arms stay up until it is let go.
+    pub blocks: [bool; 2],
     pub pause: bool,
     pub restart: bool,
     /// The next fight, once this one is over: the card's button for it, or a
@@ -247,16 +257,18 @@ pub fn intents_from<P: Fn(KeyCode) -> bool, D: Fn(KeyCode) -> bool>(
                     .any(|&key| (keys.pressed)(key))
                 || pads.acts[fighter][act.index()];
         }
-        // A step's key or button held keeps the fighter stepping, as a
-        // controller's direction held does. Its press above takes the first
-        // step even when the key comes back up before the fight's next step.
-        for (way, act) in [(0, Act::StepIn), (1, Act::StepOut)] {
-            intents.walks[fighter][way] = held.contains(&Button::Act(fighter, act))
+        let held = |act: Act| {
+            held.contains(&Button::Act(fighter, act))
                 || ACT_KEYS[fighter][act.index()]
                     .iter()
                     .any(|&key| (keys.down)(key))
-                || pads.walks[fighter][way];
-        }
+        };
+        // A step's key or button held keeps the fighter stepping, as a
+        // controller's direction held does. Its press above takes the first
+        // step even when the key comes back up before the fight's next step.
+        let [left, right] = pads.walks[fighter];
+        intents.walks[fighter] = [left || held(Act::Left), right || held(Act::Right)];
+        intents.blocks[fighter] = pads.blocks[fighter] || held(Act::Block);
     }
     intents.pause = pressed.contains(&Button::Pause)
         || (keys.pressed)(KeyCode::Space)
@@ -329,16 +341,16 @@ mod tests {
             .collect()
     }
 
-    /// The left fighter steps on A and D, punches on J and K and kicks on L,
-    /// and none of its keys move the right fighter.
+    /// The left fighter steps on A and D, punches on J, kicks on K and blocks
+    /// on L, and none of its keys move the right fighter.
     #[test]
     fn the_left_fighter_answers_a_d_j_k_and_l() {
         for (key, act) in [
-            (KeyCode::J, Act::Jab),
-            (KeyCode::K, Act::Cross),
-            (KeyCode::L, Act::Kick),
-            (KeyCode::D, Act::StepIn),
-            (KeyCode::A, Act::StepOut),
+            (KeyCode::J, Act::Punch),
+            (KeyCode::K, Act::Kick),
+            (KeyCode::L, Act::Block),
+            (KeyCode::A, Act::Left),
+            (KeyCode::D, Act::Right),
         ] {
             let intents = intents_from(&[], &[], &keys(&[key], &[]));
             assert_eq!(asked(&intents, 0), [act], "{key:?}");
@@ -346,20 +358,20 @@ mod tests {
         }
     }
 
-    /// The right fighter steps on the arrows, toward the left fighter with
-    /// the left arrow, and punches and kicks on comma, full stop and slash, or
-    /// the number pad's 1, 2 and 3.
+    /// The right fighter steps on the arrows, the way each points, and punches,
+    /// kicks and blocks on comma, full stop and slash, or the number pad's 1, 2
+    /// and 3.
     #[test]
     fn the_right_fighter_answers_the_arrows_and_its_three_keys() {
         for (key, act) in [
-            (KeyCode::Comma, Act::Jab),
-            (KeyCode::Kp1, Act::Jab),
-            (KeyCode::Period, Act::Cross),
-            (KeyCode::Kp2, Act::Cross),
-            (KeyCode::Slash, Act::Kick),
-            (KeyCode::Kp3, Act::Kick),
-            (KeyCode::Left, Act::StepIn),
-            (KeyCode::Right, Act::StepOut),
+            (KeyCode::Comma, Act::Punch),
+            (KeyCode::Kp1, Act::Punch),
+            (KeyCode::Period, Act::Kick),
+            (KeyCode::Kp2, Act::Kick),
+            (KeyCode::Slash, Act::Block),
+            (KeyCode::Kp3, Act::Block),
+            (KeyCode::Left, Act::Left),
+            (KeyCode::Right, Act::Right),
         ] {
             let intents = intents_from(&[], &[], &keys(&[key], &[]));
             assert_eq!(asked(&intents, 1), [act], "{key:?}");
@@ -386,33 +398,60 @@ mod tests {
     #[test]
     fn a_step_key_or_button_held_keeps_stepping() {
         let down = intents_from(&[], &[], &keys(&[KeyCode::D], &[KeyCode::D]));
-        assert_eq!(asked(&down, 0), [Act::StepIn]);
-        assert_eq!(down.walks, [[true, false], [false, false]]);
+        assert_eq!(asked(&down, 0), [Act::Right]);
+        assert_eq!(down.walks, [[false, true], [false, false]]);
         let held = intents_from(&[], &[], &keys(&[], &[KeyCode::D]));
         assert_eq!(asked(&held, 0), [], "a key held presses once");
-        assert_eq!(held.walks, [[true, false], [false, false]]);
+        assert_eq!(held.walks, [[false, true], [false, false]]);
         for (key, walks) in [
-            (KeyCode::A, [[false, true], [false, false]]),
+            (KeyCode::A, [[true, false], [false, false]]),
             (KeyCode::Left, [[false, false], [true, false]]),
             (KeyCode::Right, [[false, false], [false, true]]),
         ] {
             let intents = intents_from(&[], &[], &keys(&[], &[key]));
             assert_eq!(intents.walks, walks, "{key:?}");
         }
-        let step_in = [Button::Act(0, Act::StepIn)];
-        let touched = intents_from(&step_in, &step_in, &keys(&[], &[]));
-        assert_eq!(asked(&touched, 0), [Act::StepIn]);
+        let left = [Button::Act(0, Act::Left)];
+        let touched = intents_from(&left, &left, &keys(&[], &[]));
+        assert_eq!(asked(&touched, 0), [Act::Left]);
         assert_eq!(touched.walks[0], [true, false]);
-        let still = intents_from(&step_in, &[], &keys(&[], &[]));
+        let still = intents_from(&left, &[], &keys(&[], &[]));
         assert_eq!(asked(&still, 0), [], "a button held presses once");
         assert_eq!(still.walks[0], [true, false]);
-        let step_out = [Button::Act(0, Act::StepOut)];
+        let right = [Button::Act(0, Act::Right)];
         assert_eq!(
-            intents_from(&step_out, &[], &keys(&[], &[])).walks[0],
+            intents_from(&right, &[], &keys(&[], &[])).walks[0],
             [false, true]
         );
         let let_go = intents_from(&[], &[], &keys(&[], &[]));
         assert_eq!(let_go.walks, [[false; 2]; 2]);
+    }
+
+    /// The block is up for as long as it is held, on its key, its button, or a
+    /// controller, for the fighter it is held for, and down once it is let go.
+    #[test]
+    fn a_block_is_up_for_as_long_as_it_is_held() {
+        for (key, blocks) in [
+            (KeyCode::L, [true, false]),
+            (KeyCode::Slash, [false, true]),
+            (KeyCode::Kp3, [false, true]),
+        ] {
+            let held = intents_from(&[], &[], &keys(&[], &[key]));
+            assert_eq!(held.blocks, blocks, "{key:?}");
+            assert_eq!(held.walks, [[false; 2]; 2], "{key:?}");
+        }
+        let button = [Button::Act(0, Act::Block)];
+        let held = intents_from(&button, &[], &keys(&[], &[]));
+        assert_eq!(held.blocks, [true, false]);
+        let mut seen = Pads::default();
+        let l1 = pad(0, PadKind::PlayStation, &[standard::L1], STILL);
+        for _ in 0..3 {
+            assert_eq!(from_pads(&mut seen, &[l1]).blocks, [true, false]);
+        }
+        let still = pad(0, PadKind::PlayStation, &[], STILL);
+        assert_eq!(from_pads(&mut seen, &[still]).blocks, [false; 2]);
+        let let_go = intents_from(&[], &[], &keys(&[], &[]));
+        assert_eq!(let_go.blocks, [false; 2]);
     }
 
     /// Once a fight is over, the card's two buttons ask for the next fight
@@ -459,23 +498,23 @@ mod tests {
         assert_eq!(none, Intents::default());
     }
 
-    /// A controller's left trigger jabs and its right trigger crosses, once a
-    /// pull, as its left and top face buttons do, and the button over either
-    /// trigger kicks: for the fighter it plays, the left for the first
-    /// controller, as the keys do.
+    /// A controller's two triggers punch, once a pull, as its left face button
+    /// does, the button over the right trigger and the top face button kick, and
+    /// the button over the left trigger blocks: for the fighter it plays, the left
+    /// for the first controller, as the keys do.
     #[test]
     fn a_controller_plays_its_fighter_as_the_keys_do() {
         let still = pad(0, PadKind::PlayStation, &[], STILL);
         for (down, act) in [
-            (pulled(still, [1.0, 0.0]), Act::Jab),
-            (pulled(still, [0.0, 1.0]), Act::Cross),
+            (pulled(still, [1.0, 0.0]), Act::Punch),
+            (pulled(still, [0.0, 1.0]), Act::Punch),
             (
                 pad(0, PadKind::PlayStation, &[standard::LEFT], STILL),
-                Act::Jab,
+                Act::Punch,
             ),
             (
                 pad(0, PadKind::PlayStation, &[standard::TOP], STILL),
-                Act::Cross,
+                Act::Kick,
             ),
             (
                 pad(0, PadKind::PlayStation, &[standard::R1], STILL),
@@ -483,7 +522,7 @@ mod tests {
             ),
             (
                 pad(0, PadKind::PlayStation, &[standard::L1], STILL),
-                Act::Kick,
+                Act::Block,
             ),
         ] {
             let mut seen = Pads::default();
@@ -496,34 +535,33 @@ mod tests {
         }
     }
 
-    /// Toward the other fighter is right on the left fighter's controller
-    /// and left on the right fighter's, on the D-pad or the stick; a step
-    /// held asks to keep stepping.
+    /// A controller steps the way its D-pad or its stick is pushed, whichever
+    /// fighter it plays; a step held asks to keep stepping.
     #[test]
-    fn a_controller_steps_toward_the_other_fighter() {
+    fn a_controller_steps_the_way_it_is_pushed() {
         let mut seen = Pads::default();
         let across = |x: f32| [x, 0.0, 0.0, 0.0];
-        let toward = from_pads(
+        let nearer = from_pads(
             &mut seen,
             &[
                 pad(0, PadKind::PlayStation, &[standard::PAD_RIGHT], STILL),
                 pad(1, PadKind::Xbox, &[], across(-0.8)),
             ],
         );
-        assert_eq!(toward.walks, [[true, false], [true, false]]);
+        assert_eq!(nearer.walks, [[false, true], [true, false]]);
         assert_eq!(
-            toward.acts,
+            nearer.acts,
             [[false; Act::COUNT]; 2],
             "a step is walked, not pressed"
         );
-        let away = from_pads(
+        let apart = from_pads(
             &mut seen,
             &[
                 pad(0, PadKind::PlayStation, &[standard::PAD_LEFT], STILL),
                 pad(1, PadKind::Xbox, &[], across(0.8)),
             ],
         );
-        assert_eq!(away.walks, [[false, true], [false, true]]);
+        assert_eq!(apart.walks, [[true, false], [false, true]]);
     }
 
     /// The keyboard plays the left fighter while a controller switched to
@@ -540,9 +578,9 @@ mod tests {
             STILL,
         )]);
         let intents = super::intents_from(&[], &[], &keys(&[KeyCode::K], &[KeyCode::A]), &pads);
-        assert_eq!(asked(&intents, 0), [Act::Cross]);
-        assert_eq!(asked(&intents, 1), [Act::Jab]);
-        assert_eq!(intents.walks, [[false, true], [true, false]]);
+        assert_eq!(asked(&intents, 0), [Act::Kick]);
+        assert_eq!(asked(&intents, 1), [Act::Punch]);
+        assert_eq!(intents.walks, [[true, false], [true, false]]);
     }
 
     /// A controller's start button pauses as Space does, and its bottom
@@ -565,8 +603,8 @@ mod tests {
     }
 
     /// A Sony controller whose buttons come in its own order (as Firefox
-    /// gave a DualSense's before its bug 1849039) jabs on square, crosses on
-    /// triangle and kicks on R1 all the same.
+    /// gave a DualSense's before its bug 1849039) punches on square, kicks on
+    /// triangle and R1, and blocks on L1 all the same.
     #[test]
     fn a_sony_controller_in_its_own_order_plays_the_same() {
         let mut seen = Pads::default();
@@ -576,11 +614,13 @@ mod tests {
         };
         from_pads(&mut seen, &[own_order(&[])]);
         let square = from_pads(&mut seen, &[own_order(&[0])]);
-        assert_eq!(asked(&square, 0), [Act::Jab]);
+        assert_eq!(asked(&square, 0), [Act::Punch]);
         let triangle = from_pads(&mut seen, &[own_order(&[3])]);
-        assert_eq!(asked(&triangle, 0), [Act::Cross]);
+        assert_eq!(asked(&triangle, 0), [Act::Kick]);
         let r1 = from_pads(&mut seen, &[own_order(&[5])]);
         assert_eq!(asked(&r1, 0), [Act::Kick]);
+        let l1 = from_pads(&mut seen, &[own_order(&[4])]);
+        assert_eq!(l1.blocks, [true, false]);
     }
 
     /// The screen shows a controller's buttons once it is used for the left

@@ -2,20 +2,24 @@
 //! other, the left one driven by its player's moves, and the right by a second
 //! player's, or by the computer opponent while nobody plays it
 //! (`opponent.rs`). The moves are the engine's, made by the AI that moves the
-//! fighters (its `ai_fighters.rs`): a jab, a cross, a push kick, a step in, and
-//! a step back. A punch goes past the other fighter's hands and lands on its
-//! head or its body, and a kick lands on its body from farther than a fist
-//! reaches. Blows hurt the fighters as they hurt bodies in the sandbox. A blow
-//! that turns the head hard enough knocks a fighter out (the engine's
+//! fighters (its `ai_fighters.rs`): a punch, with the arm it takes, a kick, a
+//! block, and a step to either side. A punch goes past the other fighter's hands
+//! and lands on its head or its body, and a kick lands on its body from farther
+//! than a fist reaches, but for a fighter who blocks: his arms stop what comes to
+//! them, and hurt for it (its `guard.rs`). Blows hurt the fighters as they hurt
+//! bodies in the sandbox. A blow that turns the head hard enough knocks a fighter
+//! out (the engine's
 //! `knockout.rs`): it goes down, lies limp for longer the harder the blow, and
 //! gets up on its own, as a fighter that falls does (the engine's `rise.rs`).
 //! A hard kick to the body folds him over it, and the hardest take his legs
 //! (its `winded.rs`). The fight is a bout of rounds (`bout.rs`), which nothing
 //! but its last bell ends: over a fighter who is down, out cold or on his way
-//! up, the other may go on hitting him, a player as well as the computer
-//! opponent, and whoever has landed more clean hits by then wins. Between
-//! rounds both fighters go back to their corners. Once it is over the players
-//! may keep fighting, or start afresh, by hand.
+//! up, the other may go on hitting him, walk over him, and past him, a player as
+//! well as the computer opponent; each fighter turns round to the other once he has
+//! him behind him (the engine's `turning.rs`). Whoever has landed more clean hits by
+//! then wins. Between rounds both fighters go back to the corners, each to the one
+//! on his side by then. Once it is over the players may keep fighting, or start
+//! afresh, by hand.
 //!
 //! Kept going, a fight is free (`Game::keep_fighting`): no rounds, no winner,
 //! and arms that never tire, for the fun of it (the user's idea, 2026-12-22).
@@ -166,6 +170,10 @@ pub struct Game {
     /// The step each fighter's player holds, on its key, its button, or a
     /// controller, which it keeps taking, a step at a time, while it is held.
     walking: [Option<Act>; 2],
+    /// Whether each fighter's player, or the computer opponent, holds his block
+    /// now, and whether the engine was last told that he does.
+    blocking: [bool; 2],
+    told_block: [bool; 2],
     opponent: Opponent,
     /// How long since a second player last pressed the right fighter's
     /// keys, in seconds; none while nobody has.
@@ -185,8 +193,8 @@ pub struct Game {
     pub elapsed: f64,
     /// The rounds, the clean punches, and how the fight ended.
     pub bout: Bout,
-    /// Where each fighter stood as the fight began, across the world: its
-    /// corner, where it goes back between rounds.
+    /// Where the fighters stood as the fight began, across the world, the left
+    /// one first: the corners, where they go back between rounds.
     corners: [f64; 2],
     /// The settings the world was built on, for the next fight.
     materials: rp::Materials,
@@ -262,6 +270,8 @@ impl Game {
             muted: false,
             acts: [[false; Act::COUNT]; 2],
             walking: [None; 2],
+            blocking: [false; 2],
+            told_block: [false; 2],
             opponent: Opponent::new(level, who, seed),
             second_player: None,
             names: [None, None],
@@ -355,26 +365,34 @@ impl Game {
         self.played(fighter);
         if fighter == LEFT {
             page::tell(match act {
-                Act::Jab | Act::Cross => Moment::Punch,
+                Act::Punch => Moment::Punch,
                 Act::Kick => Moment::Kick,
-                Act::StepIn | Act::StepOut => Moment::Step,
+                Act::Block => Moment::Block,
+                Act::Left | Act::Right => Moment::Step,
             });
         }
     }
 
     /// Whether `fighter`'s player holds a step, on its key, its button, or a
-    /// controller, toward the other fighter or away from it: the fighter
-    /// keeps stepping that way, a step at a time, while it is held (toward
-    /// wins if both are).
-    pub fn walk(&mut self, fighter: usize, toward: bool, away: bool) {
-        self.walking[fighter] = if toward {
-            Some(Act::StepIn)
-        } else if away {
-            Some(Act::StepOut)
-        } else {
-            None
+    /// controller, to the left or to the right: the fighter keeps stepping that
+    /// way, a step at a time, while it is held (and stands, if both are).
+    pub fn walk(&mut self, fighter: usize, left: bool, right: bool) {
+        self.walking[fighter] = match (left, right) {
+            (true, false) => Some(Act::Left),
+            (false, true) => Some(Act::Right),
+            _ => None,
         };
         if self.walking[fighter].is_some() {
+            self.played(fighter);
+        }
+    }
+
+    /// Whether `fighter`'s player holds the block, on its key, its button, or a
+    /// controller: his arms stop what comes at him until it is let go, but while he
+    /// strikes.
+    pub fn block(&mut self, fighter: usize, held: bool) {
+        self.blocking[fighter] = held;
+        if held {
             self.played(fighter);
         }
     }
@@ -412,7 +430,7 @@ impl Game {
     }
 
     /// Each fighter whose player holds a step takes its next step once the
-    /// last is done, unless a step back would leave the ring.
+    /// last is done, unless it would leave the ring.
     fn keep_walking(&mut self) {
         for fighter in [LEFT, RIGHT] {
             let Some(act) = self.walking[fighter] else {
@@ -422,9 +440,9 @@ impl Game {
                 .world
                 .fighter_doing(fighter)
                 .is_some_and(|doing| doing.step.is_none() && !doing.fallen);
-            let pressed =
-                self.acts[fighter][Act::StepIn.index()] || self.acts[fighter][Act::StepOut.index()];
-            if free && !pressed && (act == Act::StepIn || self.room_behind(fighter)) {
+            let pressed = [Act::Left, Act::Right].map(|step| self.acts[fighter][step.index()]);
+            let way = if act == Act::Left { -1.0 } else { 1.0 };
+            if free && !pressed.contains(&true) && self.room(fighter, way) {
                 self.press(fighter, act);
             }
         }
@@ -488,13 +506,22 @@ impl Game {
         })
     }
 
+    /// Which way `fighter` faces across the screen: -1 to its left, 1 to its
+    /// right.
+    pub fn faces(&self, fighter: usize) -> f64 {
+        let began = if fighter == LEFT { 1.0 } else { -1.0 };
+        self.world.fighter_faces(fighter).unwrap_or(began)
+    }
+
+    /// Whether `fighter` has room in the ring for a step to the `way`, -1 the
+    /// screen's left and 1 its right.
+    pub fn room(&self, fighter: usize, way: f64) -> bool {
+        way * self.stands(fighter) + STEP <= RING_HALF
+    }
+
     /// Whether `fighter` has room in the ring for a step back.
     pub fn room_behind(&self, fighter: usize) -> bool {
-        let Some(stands) = self.world.fighter_stands(fighter) else {
-            return false;
-        };
-        let out = (stands - SCENARIO_WIDTH * 0.5).abs() / rp::world_frame().height;
-        out + STEP <= RING_HALF
+        self.room(fighter, -self.faces(fighter))
     }
 
     /// Runs the simulation steps a frame `frame_dt` seconds long brings,
@@ -626,7 +653,8 @@ impl Game {
                 .landed_punches()
                 .iter()
                 .any(|punch| punch.on == RIGHT && felt(punch)),
-            their_tiredness: self.tiredness(LEFT),
+            middle: self.world.other_ahead(RIGHT).unwrap_or(0.0),
+            their_tiredness: self.arms_lost(LEFT),
             tireless: self.bout.free(),
             losing_late: self.losing_late(),
         }
@@ -645,18 +673,29 @@ impl Game {
     }
 
     /// How much of `fighter`'s arms' strength it has lost to tiring, from 0
-    /// fresh: what the bar under its tag shows (the engine's `fatigue.rs`).
+    /// fresh (the engine's `fatigue.rs`).
     pub fn tiredness(&self, fighter: usize) -> f64 {
         self.world
             .fighter_stamina(fighter)
             .map_or(0.0, |stamina| 1.0 - stamina.both())
     }
 
-    /// Between rounds both fighters go back to their corners, a step at a
-    /// time, and stand there; nobody's moves count.
+    /// How much of `fighter`'s arms' strength he has lost, to tiring and to what they
+    /// stopped as he blocked (the engine's `guard.rs`), from 0 whole: what the bar under
+    /// his tag shows.
+    pub fn arms_lost(&self, fighter: usize) -> f64 {
+        1.0 - (1.0 - self.tiredness(fighter)) * self.world.arms_left(fighter)
+    }
+
+    /// Between rounds both fighters go back to the corners, each to the one on his
+    /// side, a step at a time, and stand there; nobody's moves count.
     fn walk_to_corners(&mut self) {
+        let crossed = self.stands(LEFT) > self.stands(RIGHT);
         for fighter in [LEFT, RIGHT] {
-            self.walk_to(fighter, self.corners[fighter]);
+            self.walk_to(
+                fighter,
+                self.corners[if crossed { 1 - fighter } else { fighter }],
+            );
         }
     }
 
@@ -664,6 +703,7 @@ impl Game {
     /// stands there; its player's moves do not count.
     fn walk_to(&mut self, fighter: usize, place: f64) {
         self.acts[fighter] = [false; Act::COUNT];
+        self.blocking[fighter] = false;
         let (Some(stands), Some(doing)) = (
             self.world.fighter_stands(fighter),
             self.world.fighter_doing(fighter),
@@ -673,18 +713,14 @@ impl Game {
         if doing.fallen || doing.step.is_some() {
             return;
         }
-        // How far on toward the other fighter than that place it stands. (By how
-        // far each lay from the ring's middle, one whom the fight had taken to the
-        // other's side took that place there for its own.)
-        let toward = if fighter == LEFT { 1.0 } else { -1.0 };
-        let ahead = toward * (stands - place) / rp::world_frame().height;
         // Within a step of it he is home. A step carries him up to 20 cm farther than it is
         // told to, and back after it: corrected from half a step off, he stepped in past his
         // corner, and back, and in, the whole rest long (2027-01-01).
-        if ahead > STEP {
-            self.acts[fighter][Act::StepOut.index()] = true;
-        } else if ahead < -STEP {
-            self.acts[fighter][Act::StepIn.index()] = true;
+        let off = (place - stands) / rp::world_frame().height;
+        if off < -STEP {
+            self.acts[fighter][Act::Left.index()] = true;
+        } else if off > STEP {
+            self.acts[fighter][Act::Right.index()] = true;
         }
     }
 
@@ -703,6 +739,11 @@ impl Game {
         // A fighter gets out of a kick's way by himself; the dummy is there to be kicked.
         let dummy = self.level() == Level::Dummy && !self.second_player_plays();
         self.world.overlook_kicks(RIGHT, dummy);
+        // The move the computer opponent makes, which has no buttons.
+        let mut makes = [None; 2];
+        if !self.second_player_plays() {
+            self.blocking[RIGHT] = false;
+        }
         if matches!(self.bout.stage(), bout::Stage::Break(_)) {
             self.walk_to_corners();
         } else if !self.second_player_plays() && self.bout.outcome().is_none() {
@@ -714,9 +755,8 @@ impl Game {
                 hurt: self.world.rocked(RIGHT).0 + self.bout.knockdowns()[RIGHT],
                 winded: self.world.winded(RIGHT),
             };
-            if let Some(act) = self.opponent.tick(dt, self.sight(), me) {
-                self.acts[RIGHT][act.index()] = true;
-            }
+            let wish = self.opponent.tick(dt, self.sight(), me);
+            (makes[RIGHT], self.blocking[RIGHT]) = (wish.makes, wish.blocks);
         }
         // Every move reaches the engine in the step's input: the step notes
         // which arms already lie across the other fighter before any move
@@ -725,30 +765,41 @@ impl Game {
         for fighter in [LEFT, RIGHT] {
             let acts = std::mem::take(&mut self.acts[fighter]);
             let pressed = |act: Act| acts[act.index()];
-            let step = if pressed(Act::StepIn) {
-                Some(rp::Move::StepIn)
-            } else if pressed(Act::StepOut) && self.room_behind(fighter) {
-                Some(rp::Move::StepOut)
-            } else {
-                None
-            };
-            let strike = if pressed(Act::Jab) {
-                Some(rp::Move::Jab)
-            } else if pressed(Act::Cross) {
-                Some(rp::Move::Cross)
+            let held = self.blocking[fighter];
+            let block = (held != self.told_block[fighter]).then_some(rp::Move::Block(held));
+            self.told_block[fighter] = held;
+            // A step to either side is one in or one out by the way he faces.
+            let faces = self.faces(fighter);
+            let step = [(Act::Left, -1.0), (Act::Right, 1.0)]
+                .into_iter()
+                .find(|&(act, way)| pressed(act) && self.room(fighter, way))
+                .map(|(_, way)| {
+                    if way == faces {
+                        rp::Move::StepIn
+                    } else {
+                        rp::Move::StepOut
+                    }
+                });
+            let strike = if pressed(Act::Punch) {
+                Some(rp::Move::Punch)
             } else if pressed(Act::Kick) {
                 Some(rp::Move::Kick)
             } else {
                 None
             };
+            let decided = makes[fighter].filter(|made| match made {
+                rp::Move::StepIn => self.room(fighter, faces),
+                rp::Move::StepOut => self.room(fighter, -faces),
+                _ => true,
+            });
             moves.extend(
-                [step, strike]
+                [block, step, strike, decided]
                     .into_iter()
                     .flatten()
                     .map(|made| (fighter, made)),
             );
         }
-        // Each fighter is told at most a step and a strike.
+        // Each fighter is told at most of his block, a step and a strike.
         debug_assert!(moves.len() <= rp::MOVES_A_STEP);
         self.step_world(&moves);
         moves
@@ -1000,7 +1051,7 @@ mod tests {
                 // Near enough already: let the step end rather than press
                 // another.
             } else {
-                game.press(LEFT, Act::StepIn);
+                game.press(LEFT, Act::Right);
             }
             steps(game, 30);
             game.second_player_joins();
@@ -1017,12 +1068,12 @@ mod tests {
     }
 
     /// The player walks in on a fighter standing still, stopping short of
-    /// it, and its cross lands and counts, hard enough
+    /// it, and its punch lands and counts, hard enough
     /// (`bout::COUNTING_SPEED`), and it and the three after it bruise that
-    /// fighter: one cross alone leaves a bruise about half of the time (27 of
+    /// fighter: one punch alone leaves a bruise about half of the time (27 of
     /// 48 so thrown), any four of them did in twelve tries of twelve.
     #[test]
-    fn a_cross_lands_and_counts() {
+    fn a_punch_lands_and_counts() {
         let mut game = in_reach();
         assert!(
             (CROWDED..REACH - 0.02).contains(&game.apart()),
@@ -1030,27 +1081,27 @@ mod tests {
             game.apart()
         );
         let bruises = game.world.stats().contusion_events;
-        game.press(LEFT, Act::Cross);
+        game.press(LEFT, Act::Punch);
         steps(&mut game, 90);
         assert!(
             game.bout.clean()[LEFT] >= 1,
-            "the cross did not count: clean punches {:?}",
+            "the punch did not count: clean punches {:?}",
             game.bout.clean()
         );
         for _ in 0..3 {
-            game.press(LEFT, Act::Cross);
+            game.press(LEFT, Act::Punch);
             steps(&mut game, 90);
         }
         assert!(
             game.world.stats().contusion_events > bruises,
-            "four crosses bruised nothing"
+            "four punches bruised nothing"
         );
         assert!(!game.world.fighter_fallen(LEFT), "the player fell");
     }
 
     /// A kick to the body that hurts him counts, whatever its foot touched first, unless it
     /// went in below the belt, and one that does not hurt him does not: every kick of three
-    /// fights of twenty seconds, at one who jabs too. (At one who only stands nearly none
+    /// fights of twenty seconds, at one who punches too. (At one who only stands nearly none
     /// hurts any more: he gets out of its way.)
     #[test]
     fn a_kick_counts_if_it_hurts() {
@@ -1066,10 +1117,10 @@ mod tests {
                     game.press(LEFT, Act::Kick);
                 }
                 if step % 37 == 0 {
-                    game.press(RIGHT, Act::Jab);
+                    game.press(RIGHT, Act::Punch);
                 }
                 if game.apart() > REACH {
-                    game.press(LEFT, Act::StepIn);
+                    game.press(LEFT, Act::Right);
                 }
                 let counted = game.bout.clean()[LEFT];
                 game.step();
@@ -1112,8 +1163,8 @@ mod tests {
         );
     }
 
-    /// A player who walks in and throws crosses wins a short bout on clean
-    /// punches against one who stands.
+    /// A player who walks in and punches wins a short bout on clean punches
+    /// against one who stands.
     #[test]
     fn a_fight_can_be_won() {
         let mut game = between_two(
@@ -1131,7 +1182,7 @@ mod tests {
                 .fighter_doing(LEFT)
                 .is_some_and(|doing| doing.punch.is_none() && !doing.fallen)
             {
-                game.press(LEFT, Act::Cross);
+                game.press(LEFT, Act::Punch);
             }
             game.step();
             game.second_player_joins();
@@ -1152,18 +1203,18 @@ mod tests {
         let mut game = between_two(Rules::default(), rp::Materials::default());
         steps(&mut game, 70);
         let bruises = game.world.stats().contusion_events;
-        game.press(LEFT, Act::Cross);
+        game.press(LEFT, Act::Punch);
         for _ in 0..60 {
             game.step();
             assert!(
                 game.world.landed_punches().is_empty(),
-                "a cross from out of reach landed"
+                "a punch from out of reach landed"
             );
         }
         assert_eq!(
             game.world.stats().contusion_events,
             bruises,
-            "a cross from out of reach bruised something"
+            "a punch from out of reach bruised something"
         );
     }
 
@@ -1178,7 +1229,7 @@ mod tests {
         let out = |game: &Game| (middle - game.world.fighter_stands(LEFT).unwrap()) / height;
         steps(&mut game, 70);
         for _ in 0..5 {
-            game.press(LEFT, Act::StepOut);
+            game.press(LEFT, Act::Left);
             steps(&mut game, 90);
             game.second_player_joins();
         }
@@ -1188,7 +1239,7 @@ mod tests {
             "stepping back five times, the fighter stands {edge:.2} body heights from the middle"
         );
         // Out there, one more press takes it no farther.
-        game.press(LEFT, Act::StepOut);
+        game.press(LEFT, Act::Left);
         steps(&mut game, 90);
         game.second_player_joins();
         assert!(
@@ -1197,7 +1248,7 @@ mod tests {
             out(&game)
         );
         for _ in 0..8 {
-            game.press(LEFT, Act::StepIn);
+            game.press(LEFT, Act::Right);
             steps(&mut game, 90);
             game.second_player_joins();
         }
@@ -1235,9 +1286,9 @@ mod tests {
     }
 
     /// The engine's settings with the knockout limit lowered so that a
-    /// landed cross knocks a fighter out, as the engine's own knockout tests
+    /// landed punch knocks a fighter out, as the engine's own knockout tests
     /// lower it: at the real limit knockouts are rare, as in real fights. How
-    /// long it lies limp does not go by how hard the cross was, so that it is
+    /// long it lies limp does not go by how hard the punch was, so that it is
     /// up again in time.
     fn easy_knockouts() -> rp::Materials {
         rp::Materials {
@@ -1247,12 +1298,12 @@ mod tests {
         }
     }
 
-    /// A knockdown stops nothing. The player's cross knocks the other fighter
+    /// A knockdown stops nothing. The player's punch knocks the other fighter
     /// out, which both players' controllers feel; the player, who never lets go
     /// of its punch, goes on punching over it, stays where it stands, and now
     /// and then lands one while it gets up (about one a knockdown); and the
     /// clock runs on. It is up again within fifteen seconds in five of six
-    /// knockdowns at least, each cross thrown a moment later than the last.
+    /// knockdowns at least, each punch thrown a moment later than the last.
     #[test]
     fn a_knockdown_does_not_stop_the_fight() {
         let seen: Vec<OverOneDown> = std::thread::scope(|scope| {
@@ -1288,7 +1339,7 @@ mod tests {
         up: bool,
     }
 
-    /// Knocks the right fighter down with a cross thrown `wait` steps after the
+    /// Knocks the right fighter down with a punch thrown `wait` steps after the
     /// player has walked in, and punches on until it is up. The limit is back at
     /// its own once it is out, so that a light punch on its way up does not put
     /// it out again.
@@ -1298,12 +1349,12 @@ mod tests {
         steps(&mut game, wait);
         let stood = game.stands(LEFT);
         let left = game.bout.seconds_left().unwrap();
-        game.press(LEFT, Act::Cross);
+        game.press(LEFT, Act::Punch);
         let mut waited = 0;
         while !game.world.knocked_out(RIGHT) {
             game.step();
             waited += 1;
-            assert!(waited < 60, "the cross knocked nobody out");
+            assert!(waited < 60, "the punch knocked nobody out");
         }
         let limit = rp::Materials::default().knockout_turn.to_string();
         game.world.set_setting("knockout_turn", &limit).unwrap();
@@ -1326,7 +1377,7 @@ mod tests {
                 seen.up = true;
                 break;
             }
-            game.press(LEFT, Act::Cross);
+            game.press(LEFT, Act::Punch);
             game.step();
             waited += 1;
             let age = game
@@ -1350,8 +1401,10 @@ mod tests {
         steps(&mut game, 60);
         assert!(
             (game.stands(LEFT) - stood).abs() < STEP,
-            "the player went from {stood:.2} to {:.2} by itself",
-            game.stands(LEFT)
+            "the player went from {stood:.2} to {:.2} by itself, {:.2} from the other, {:?}",
+            game.stands(LEFT),
+            game.apart(),
+            seen
         );
         seen
     }
@@ -1413,7 +1466,7 @@ mod tests {
             game.second_player_joins();
             let stands = [LEFT, RIGHT].map(|fighter| game.stands(fighter));
             if game.bout.stage() == bout::Stage::Round(1) {
-                game.walk(LEFT, true, false);
+                game.walk(LEFT, false, true);
                 game.walk(RIGHT, false, true);
                 at_the_bell = stands;
             } else {
@@ -1473,7 +1526,7 @@ mod tests {
         let punch_on = |game: &mut Game, count: usize| {
             for step in 0..count {
                 if step % 25 == 0 {
-                    game.press(LEFT, Act::Cross);
+                    game.press(LEFT, Act::Punch);
                 }
                 game.step();
             }
@@ -1513,7 +1566,7 @@ mod tests {
                     let materials = rp::Materials::default();
                     let mut game = Game::with(3, Level::Dummy, Rules::default(), materials);
                     steps(&mut game, 70);
-                    game.press(LEFT, Act::StepIn);
+                    game.press(LEFT, Act::Right);
                     steps(&mut game, 50 + 5 * wait);
                     game.press(LEFT, Act::Kick);
                     steps(&mut game, 45);
@@ -1549,9 +1602,9 @@ mod tests {
                 game.press(
                     LEFT,
                     if game.apart() > REACH {
-                        Act::StepIn
+                        Act::Right
                     } else {
-                        Act::Cross
+                        Act::Punch
                     },
                 );
             }
@@ -1565,7 +1618,7 @@ mod tests {
             falls += usize::from(down && !was_down);
             was_down = down;
         }
-        assert!(falls > 0, "a minute of crosses never knocked it down");
+        assert!(falls > 0, "a minute of punches never knocked it down");
         assert!(game.bout.clean()[LEFT] > 3, "{:?}", game.bout.clean());
         assert_eq!(game.bout.clean()[RIGHT], 0);
         assert_eq!(game.tiredness(LEFT), 0.0);
@@ -1589,7 +1642,7 @@ mod tests {
         while !matches!(game.bout.stage(), bout::Stage::Round(2)) {
             game.second_player_joins();
             if game.bout.stage() == bout::Stage::Round(1) {
-                game.press(LEFT, Act::Cross);
+                game.press(LEFT, Act::Punch);
                 lost = game.tiredness(LEFT);
             }
             game.step();
@@ -1607,7 +1660,7 @@ mod tests {
     fn a_clean_punch_is_felt_by_both_players() {
         let mut game = in_reach();
         game.take_feels();
-        game.press(LEFT, Act::Cross);
+        game.press(LEFT, Act::Punch);
         steps(&mut game, 45);
         let feels = game.take_feels();
         assert!(
@@ -1627,11 +1680,11 @@ mod tests {
         let mut game = between_two(Rules::default(), rp::Materials::default());
         steps(&mut game, 70);
         // Holds a step for `count` steps and says how many it took.
-        let walk = |game: &mut Game, toward: bool, away: bool, count: usize| {
+        let walk = |game: &mut Game, left: bool, right: bool, count: usize| {
             let (mut taken, mut last) = (0, None);
             for _ in 0..count {
                 game.second_player_joins();
-                game.walk(LEFT, toward, away);
+                game.walk(LEFT, left, right);
                 game.step();
                 let now = game
                     .world
@@ -1644,23 +1697,173 @@ mod tests {
             }
             taken
         };
-        let toward = walk(&mut game, true, false, 240);
+        let toward = walk(&mut game, false, true, 240);
         let apart = game.apart();
         assert!(
             toward >= 2 && apart < 0.5,
             "held toward the other fighter for four seconds, it took {toward} steps and stands {apart:.2} body heights from it"
         );
-        let back = walk(&mut game, false, true, 360);
+        let back = walk(&mut game, true, false, 360);
         assert!(back >= 2, "held back for six seconds, it took {back} steps");
         assert!(
             !game.room_behind(LEFT),
             "it stopped short of the ring's edge"
         );
-        walk(&mut game, true, false, 30);
+        walk(&mut game, false, true, 30);
         // The step it was in the middle of ends.
         walk(&mut game, false, false, 90);
         let after = walk(&mut game, false, false, 120);
         assert_eq!(after, 0, "it kept stepping once let go");
+    }
+
+    /// The block is the engine's for as long as it is held, and no longer: it is told of it once
+    /// as it goes up and once as it comes down, his arms stop what comes meanwhile, and while he
+    /// punches from behind it they do not.
+    #[test]
+    fn a_block_lasts_as_long_as_it_is_held() {
+        let mut game = in_reach();
+        let mut told = Vec::new();
+        let mut hold = |game: &mut Game, held: bool, count: usize| {
+            for _ in 0..count {
+                game.second_player_joins();
+                game.block(LEFT, held);
+                told.extend(game.step());
+            }
+            let doing = game.world.fighter_doing(LEFT).unwrap_or_default();
+            doing.blocking
+        };
+        assert!(!hold(&mut game, false, 10));
+        assert!(hold(&mut game, true, 40));
+        game.press(LEFT, Act::Punch);
+        assert!(
+            !hold(&mut game, true, 6),
+            "his arms stop blows while he punches"
+        );
+        assert!(hold(&mut game, true, 60), "his block did not come back");
+        assert!(!hold(&mut game, false, 10));
+        assert_eq!(
+            told,
+            [
+                (LEFT, rp::Move::Block(true)),
+                (LEFT, rp::Move::Punch),
+                (LEFT, rp::Move::Block(false))
+            ]
+        );
+    }
+
+    /// Held against an opponent who hammers punches, the block keeps most of them off
+    /// the head, for each second he is on his feet, and hurts the arms for it, which the bar
+    /// under his tag shows, until they have rested.
+    #[test]
+    fn a_block_keeps_punches_off_the_head_and_costs_the_arms() {
+        let fight = |blocks: bool| {
+            let mut game = in_reach();
+            let (mut clean, mut up, mut most) = (0, 0.0, 0.0_f64);
+            for _ in 0..8 * 60 {
+                game.second_player_joins();
+                game.block(LEFT, blocks);
+                let his = game.world.fighter_doing(RIGHT).unwrap_or_default();
+                if his.punch.is_none() {
+                    game.press(RIGHT, Act::Punch);
+                }
+                game.step();
+                clean += (game.world.landed_punches().iter())
+                    .filter(|punch| punch.on == LEFT && bout::clean(punch.struck))
+                    .count();
+                up += f64::from(u8::from(!game.world.fighter_fallen(LEFT))) / 60.0;
+                most = most.max(game.arms_lost(LEFT) - game.tiredness(LEFT));
+            }
+            for _ in 0..25 * 60 {
+                game.step();
+                game.second_player_joins();
+            }
+            let rested = game.arms_lost(LEFT) - game.tiredness(LEFT);
+            (clean as f64 / up, most, rested)
+        };
+        let (stood, blocked) = std::thread::scope(|scope| {
+            let played = [false, true].map(|blocks| scope.spawn(move || fight(blocks)));
+            let [stood, blocked] = played.map(|fight| fight.join().expect("it was played"));
+            (stood, blocked)
+        });
+        println!("clean punches a second, the most his arms lost, and after a rest: {stood:.2?} standing, {blocked:.2?} blocking");
+        assert!(stood.0 > 0.4 && blocked.0 * 3.0 <= stood.0);
+        assert!(stood.1 == 0.0 && blocked.1 > 0.05, "what it cost his arms");
+        assert!(blocked.2 < 0.03, "his arms did not rest");
+    }
+
+    /// The steps go to the left and to the right of the screen whichever way the fighter
+    /// faces. Over an opponent who is down the player walks on, past him, and then each
+    /// faces the other from the other side; the rest sends each to the corner on his side.
+    #[test]
+    fn he_walks_over_one_who_is_down_and_both_turn_round() {
+        let materials = rp::Materials {
+            knockout_seconds: 6.0,
+            ..easy_knockouts()
+        };
+        let rules = Rules {
+            rounds: 2,
+            round_seconds: 20.0,
+            ..Rules::default()
+        };
+        let mut game = between_two(rules, materials);
+        // The right one walks in, so that there is ring behind him to lie down in and to
+        // walk past him in.
+        steps(&mut game, 70);
+        for _ in 0..5 * 60 {
+            game.second_player_joins();
+            game.walk(RIGHT, game.apart() > REACH - 0.04, false);
+            game.step();
+        }
+        assert_eq!(
+            [LEFT, RIGHT].map(|fighter| game.faces(fighter)),
+            [1.0, -1.0]
+        );
+        game.press(LEFT, Act::Punch);
+        let mut waited = 0;
+        while !game.world.knocked_out(RIGHT) {
+            game.step();
+            waited += 1;
+            assert!(waited < 60, "the punch knocked nobody out");
+        }
+        let limit = rp::Materials::default().knockout_turn.to_string();
+        game.world.set_setting("knockout_turn", &limit).unwrap();
+        let from = game.stands(LEFT);
+        for _ in 0..7 * 60 {
+            game.second_player_joins();
+            game.walk(LEFT, false, true);
+            game.step();
+            if game.faces(LEFT) < 0.0 {
+                break;
+            }
+        }
+        assert!(
+            game.faces(LEFT) < 0.0 && game.stands(LEFT) > from + 0.3,
+            "he went from {from:.2} to {:.2} and faces {}",
+            game.stands(LEFT),
+            game.faces(LEFT)
+        );
+        // Right is away from the other now, and he goes on. The other may get up right under him
+        // and come out on either side; the rest sends each to the corner on the side he is on,
+        // and each faces the other.
+        for _ in 0..60 {
+            game.second_player_joins();
+            game.step();
+        }
+        game.walk(LEFT, false, false);
+        while !matches!(game.bout.stage(), bout::Stage::Round(2)) {
+            game.second_player_joins();
+            game.step();
+        }
+        let (left, right) = (game.stands(LEFT), game.stands(RIGHT));
+        assert!(
+            left.min(right) < -0.1 && left.max(right) > 0.1,
+            "after the rest they stand at {left:.2} and {right:.2}"
+        );
+        let way = (right - left).signum();
+        assert_eq!(
+            [LEFT, RIGHT].map(|fighter| game.faces(fighter)),
+            [way, -way]
+        );
     }
 
     /// A second player takes the right fighter by pressing its keys, and
@@ -1669,7 +1872,7 @@ mod tests {
     fn a_second_player_takes_over_and_hands_back() {
         let mut game = Game::new(1, Level::Normal);
         assert!(!game.second_player_plays());
-        game.press(RIGHT, Act::Jab);
+        game.press(RIGHT, Act::Punch);
         assert!(game.second_player_plays());
         steps(&mut game, (SECOND_PLAYER_IDLE * 60.0) as usize + 1);
         assert!(!game.second_player_plays());

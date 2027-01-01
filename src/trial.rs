@@ -87,21 +87,21 @@ use crate::style::{self, Style};
 pub enum Player {
     /// Stands in its stance and does nothing.
     Idle,
-    /// Steps into reach and jabs about once a second.
+    /// Steps into reach and punches about once a second.
     Jabber,
-    /// Steps into reach, jabs and crosses, and steps back out now and then: a
-    /// busy fighter, punching about once a second, three times as often as
-    /// boxers do in a bout.
+    /// Steps into reach, punches, and steps back out now and then: a busy
+    /// fighter, punching about once a second, three times as often as boxers do in
+    /// a bout.
     Boxer,
     /// Fights as the boxer does at a boxer's pace, a punch every 1.2 to 2.5
     /// seconds: about 30 a minute, as busy professionals throw (CompuBox).
     Paced,
     /// Steps into reach and stands there to be hit, never punching.
     Target,
-    /// Stands where it is and hammers the punch buttons: a jab or a cross,
-    /// at random, the moment its last punch is back.
+    /// Stands where it is and hammers the punch button: a punch the moment its
+    /// last one is back.
     Spammer,
-    /// Hammers the punch buttons as the spammer does, and steps in after an
+    /// Hammers the punch button as the spammer does, and steps in after an
     /// opponent who steps out of its reach.
     Presser,
     /// Steps to where a kick lands and hammers the kick button: a kick the
@@ -110,10 +110,15 @@ pub enum Player {
     /// Fights as the boxer does, and kicks too: half of the time in place of a
     /// step into a punch's reach, and one strike in six from there.
     Kickboxer,
+    /// Steps into reach and holds the block there, never letting it go.
+    Blocker,
+    /// Fights as the kickboxer does, and holds the block between its blows, for as
+    /// long as it waits.
+    Guarded,
 }
 
 impl Player {
-    pub const ALL: [Player; 9] = [
+    pub const ALL: [Player; 11] = [
         Player::Idle,
         Player::Jabber,
         Player::Boxer,
@@ -123,6 +128,8 @@ impl Player {
         Player::Presser,
         Player::Kicker,
         Player::Kickboxer,
+        Player::Blocker,
+        Player::Guarded,
     ];
 }
 
@@ -133,8 +140,9 @@ struct Script {
     state: u64,
     wait: f64,
     /// The keys it pressed on its last step, as a capture's script writes
-    /// them (`RP_KEYS`).
+    /// them (`RP_KEYS`), and whether it holds the block.
     keys: Vec<&'static str>,
+    blocks: bool,
 }
 
 impl Script {
@@ -144,18 +152,35 @@ impl Script {
             state: seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1,
             wait: 0.5,
             keys: Vec::new(),
+            blocks: false,
         }
     }
 
     fn press(&mut self, game: &mut Game, act: Act) {
         game.press(LEFT, act);
         self.keys.push(match act {
-            Act::Jab => "jab1",
-            Act::Cross => "cross1",
+            Act::Punch => "punch1",
             Act::Kick => "kick1",
-            Act::StepIn => "in1",
-            Act::StepOut => "out1",
+            Act::Block => "block1=on",
+            Act::Left => "left1",
+            Act::Right => "right1",
         });
+    }
+
+    /// Takes a step toward the other fighter, or away from him.
+    fn step(&mut self, game: &mut Game, toward: bool) {
+        let right = (game.faces(LEFT) > 0.0) == toward;
+        self.press(game, if right { Act::Right } else { Act::Left });
+    }
+
+    /// Holds the block, or lets it go.
+    fn block(&mut self, game: &mut Game, held: bool) {
+        if held != self.blocks {
+            self.keys
+                .push(if held { "block1=on" } else { "block1=off" });
+        }
+        self.blocks = held;
+        game.block(LEFT, held);
     }
 
     fn unit(&mut self) -> f64 {
@@ -172,9 +197,20 @@ impl Script {
         self.keys.clear();
         self.wait -= dt;
         let busy = doing.step.is_some() || doing.punch.is_some() || doing.kick.is_some();
+        if self.player == Player::Blocker {
+            // (A step is not taken behind the block: it comes in first.)
+            self.block(game, apart <= REACH);
+            if apart > REACH && !busy {
+                self.step(game, true);
+            }
+            return;
+        }
+        if self.player == Player::Guarded {
+            self.block(game, apart <= KICKS.1 && !busy && self.wait > 0.0);
+        }
         if self.player == Player::Kicker {
             if apart > KICKS.1 && !busy {
-                self.press(game, Act::StepIn);
+                self.step(game, true);
             } else if apart <= KICKS.1 && !busy {
                 self.press(game, Act::Kick);
             }
@@ -183,31 +219,27 @@ impl Script {
         if matches!(self.player, Player::Spammer | Player::Presser) {
             if self.player == Player::Presser && apart > REACH {
                 if !busy {
-                    self.press(game, Act::StepIn);
+                    self.step(game, true);
                 }
                 return;
             }
             if doing.punch.is_none() {
-                let punch = if self.unit() < 0.5 {
-                    Act::Jab
-                } else {
-                    Act::Cross
-                };
-                self.press(game, punch);
+                self.press(game, Act::Punch);
             }
             return;
         }
         if self.player == Player::Idle || busy || self.wait > 0.0 {
             return;
         }
-        let kickboxes = self.player == Player::Kickboxer;
+        let kickboxes = matches!(self.player, Player::Kickboxer | Player::Guarded);
         if apart > REACH {
             if kickboxes && apart <= KICKS.1 && self.unit() < 0.5 {
                 self.press(game, Act::Kick);
                 self.wait = 0.5 + 0.7 * self.unit();
                 return;
             }
-            self.press(game, Act::StepIn);
+            self.block(game, false);
+            self.step(game, true);
             self.wait = 0.2;
             return;
         }
@@ -217,19 +249,22 @@ impl Script {
             return;
         }
         match self.player {
-            Player::Idle | Player::Target | Player::Spammer | Player::Presser | Player::Kicker => {}
+            Player::Idle
+            | Player::Target
+            | Player::Spammer
+            | Player::Presser
+            | Player::Kicker
+            | Player::Blocker => {}
             Player::Jabber => {
-                self.press(game, Act::Jab);
+                self.press(game, Act::Punch);
                 self.wait = 0.8 + 0.4 * self.unit();
             }
-            Player::Boxer | Player::Paced | Player::Kickboxer => {
+            Player::Boxer | Player::Paced | Player::Kickboxer | Player::Guarded => {
                 let draw = self.unit();
                 if apart < CLOSE && draw < 0.15 {
-                    self.press(game, Act::StepOut);
-                } else if draw < 0.55 {
-                    self.press(game, Act::Jab);
+                    self.step(game, false);
                 } else {
-                    self.press(game, Act::Cross);
+                    self.press(game, Act::Punch);
                 }
                 self.wait = if self.player == Player::Paced {
                     1.2 + 1.3 * self.unit()
@@ -624,7 +659,7 @@ pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rul
             }
         }
         for &(fighter, made) in &moves {
-            if matches!(made, rp::Move::Jab | rp::Move::Cross | rp::Move::Kick) {
+            if matches!(made, rp::Move::Punch | rp::Move::Kick) {
                 keyed[fighter] = (clock, apart);
             }
         }
@@ -1194,6 +1229,9 @@ fn stage_name(bout: &bout::Bout) -> String {
 fn move_word(fighter: usize, made: rp::Move) -> String {
     let who = if fighter == LEFT { "" } else { "2" };
     match made {
+        rp::Move::Punch => format!("punch{who}"),
+        rp::Move::Block(true) => format!("block{who}=on"),
+        rp::Move::Block(false) => format!("block{who}=off"),
         rp::Move::Jab => format!("jab{who}"),
         rp::Move::Cross => format!("cross{who}"),
         rp::Move::Kick => format!("kick{who}"),
@@ -1595,9 +1633,10 @@ mod tests {
             };
             assert!(
                 rested < 2
-                    || moves
-                        .iter()
-                        .all(|(_, made)| matches!(made, rp::Move::StepIn | rp::Move::StepOut)),
+                    || moves.iter().all(|(_, made)| matches!(
+                        made,
+                        rp::Move::StepIn | rp::Move::StepOut | rp::Move::Block(false)
+                    )),
                 "a punch was asked for {rested} steps into the rest: {moves:?}"
             );
             for fighter in [LEFT, RIGHT] {

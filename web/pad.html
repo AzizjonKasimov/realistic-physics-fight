@@ -112,7 +112,7 @@
   .action:disabled { opacity: 0.5; }
   #status { min-height: 1.4em; }
   /* The controller: a bar saying who you are, then the movement buttons on
-     the left and the punches and the kick on the right, for two thumbs. */
+     the left and the punch, the kick and the block on the right, for two thumbs. */
   #pad { gap: 8px; }
   .bar {
     display: flex;
@@ -145,11 +145,11 @@
     gap: 10px;
     min-height: 0;
   }
-  /* The two punches over the kick, which is as wide as both: three thumbs'
-     widths side by side would be narrow, and the kick is found without
-     looking. */
+  /* The punch and the kick over the block, which is as wide as both: three
+     thumbs' widths side by side would be narrow, and the block, which is held, is
+     found without looking. */
   .strikes { grid-template-rows: 1fr 1fr; }
-  .strikes .kick { grid-column: 1 / 3; }
+  .strikes .block { grid-column: 1 / 3; }
   .key {
     display: flex;
     flex-direction: column;
@@ -203,13 +203,13 @@
     <p class="hint">Tip: turn your phone sideways.</p>
     <div class="halves">
       <div class="steps">
-        <div class="key left" data-button="left"><span class="arrow">◀</span><span class="label">BACK</span></div>
-        <div class="key right" data-button="right"><span class="arrow">▶</span><span class="label">IN</span></div>
+        <div class="key left" data-button="left"><span class="arrow">◀</span><span class="label">LEFT</span></div>
+        <div class="key right" data-button="right"><span class="arrow">▶</span><span class="label">RIGHT</span></div>
       </div>
       <div class="strikes">
-        <div class="key strike" data-button="jab">JAB</div>
-        <div class="key strike" data-button="cross">CROSS</div>
-        <div class="key strike kick" data-button="kick">KICK</div>
+        <div class="key strike" data-button="punch">PUNCH</div>
+        <div class="key strike" data-button="kick">KICK</div>
+        <div class="key strike block" data-button="block">BLOCK</div>
       </div>
     </div>
   </section>
@@ -222,9 +222,9 @@
     "use strict";
 
     // What each bit of a message to the screen means (phones.js turns them
-    // into a controller's buttons): a step in toward the other fighter, a
-    // step back, a jab, a cross, and a kick.
-    const BUTTONS = ["in", "back", "jab", "cross", "kick"];
+    // into a controller's buttons): a step to the left, one to the right, a
+    // punch, a kick, and the block.
+    const BUTTONS = ["left", "right", "punch", "kick", "block"];
     // How often the phone tells the screen what is held even when nothing
     // changed, so the screen knows it is still there (phones.js, SILENT_MS).
     const BEAT_MS = 300;
@@ -411,13 +411,6 @@
         document.getElementById("who").textContent =
           (side === "left" ? "LEFT FIGHTER" : "RIGHT FIGHTER") + (message.name ? " · " + message.name : "");
         document.getElementById("pad").classList.toggle("plays-right", side === "right");
-        // A step in goes toward the other fighter: right on the screen for
-        // the left fighter, left for the right one.
-        const towardRight = side === "left";
-        document.querySelector(".right").dataset.button = towardRight ? "in" : "back";
-        document.querySelector(".left").dataset.button = towardRight ? "back" : "in";
-        document.querySelector(".right .label").textContent = towardRight ? "IN" : "BACK";
-        document.querySelector(".left .label").textContent = towardRight ? "BACK" : "IN";
         show("pad");
         beat = setInterval(sendHeld, BEAT_MS);
         sendHeld();
@@ -448,7 +441,7 @@
     });
 
     // The buttons: each counts the fingers on it, so a step held with one
-    // thumb keeps going while the other punches.
+    // thumb keeps going while the other punches, and a block held stays up.
     function bitOf(key) {
       return 1 << BUTTONS.indexOf(key.dataset.button);
     }

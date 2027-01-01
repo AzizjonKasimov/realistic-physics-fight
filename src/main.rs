@@ -1,7 +1,7 @@
 //! Fight: two fighters on the realistic_physics engine, seen from the side and
-//! facing each other, each driven by a player's moves (a jab, a cross, and
-//! steps in and back), or the right one by a computer opponent while nobody
-//! plays it, over three rounds. The engine does the bodies, the AI that moves
+//! facing each other, each driven by a player's moves (a punch, a kick, a block,
+//! and steps to the left and the right), or the right one by a computer opponent while
+//! nobody plays it, over three rounds. The engine does the bodies, the AI that moves
 //! them, their injuries, the drawing of them, and their sound; this game adds
 //! the players' controls, the opponent, the rounds, and the screen around the
 //! fight. The browser version sits on the engine's website, under the sandbox
@@ -215,7 +215,8 @@ fn apply(game: &mut Game, intents: &Intents) {
                 game.press(fighter, act);
             }
         }
-        let [toward, away] = intents.walks[fighter];
-        game.walk(fighter, toward, away);
+        let [left, right] = intents.walks[fighter];
+        game.walk(fighter, left, right);
+        game.block(fighter, intents.blocks[fighter]);
     }
 }

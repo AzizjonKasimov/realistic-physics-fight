@@ -23,16 +23,13 @@
   const PHONE_KIND = 4;
   // What each bit of a phone's message means (pad.html, BUTTONS), turned
   // into the standard layout's buttons the game reads (src/pads.rs,
-  // standard): a step in goes toward the other fighter, which is right for
-  // the left fighter and left for the right one; jab and cross are the left
-  // face button and the top one, and a kick the button over the right trigger.
-  const STANDARD = { left: 2, top: 3, r1: 5, padLeft: 14, padRight: 15 };
-  function standardButtons(side, held) {
-    const toward = side === 0 ? STANDARD.padRight : STANDARD.padLeft;
-    const away = side === 0 ? STANDARD.padLeft : STANDARD.padRight;
-    const buttons = [toward, away, STANDARD.left, STANDARD.top, STANDARD.r1];
+  // standard): a step to the left and one to the right are the D-pad's, a punch
+  // the left face button, a kick the button over the right trigger, and the block
+  // the one over the left.
+  const BUTTONS = [14, 15, 2, 5, 4];
+  function standardButtons(held) {
     let bits = 0;
-    buttons.forEach(function (button, index) {
+    BUTTONS.forEach(function (button, index) {
       if (held & (1 << index)) {
         bits |= 1 << button;
       }
@@ -252,7 +249,7 @@
       }
       list.push({
         slot: FIRST_SLOT + side, kind: PHONE_KIND, standard: true, fighter: side + 1,
-        buttons: standardButtons(side, player.held), axes: [0, 0, 0, 0], triggers: [0, 0]
+        buttons: standardButtons(player.held), axes: [0, 0, 0, 0], triggers: [0, 0]
       });
     });
     return list;

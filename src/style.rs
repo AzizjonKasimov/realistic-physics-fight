@@ -45,16 +45,14 @@ pub struct Style {
     /// How much longer than his level's he waits between his attacks.
     pub wait: f64,
     /// How often an attack of his is one punch, two, three, and so on, by
-    /// weight; empty for his level's own jabs and crosses.
+    /// weight; empty for his level's own ones and twos.
     pub burst: &'static [u32],
-    /// The share of his punches that are crosses.
-    pub crosses: f64,
     /// How much likelier he punches back at a punch of the player's, and how
     /// much longer he waits before the next time.
     pub counters: f64,
     pub counter_wait: f64,
-    /// How much likelier he holds off: after he is hit, or for no reason.
-    pub holds_off: f64,
+    /// How much likelier he covers up: after he is hit, or for no reason.
+    pub covers: f64,
     /// How much likelier he gives ground, or lets a flurry blow over; 0 for
     /// one who never does.
     pub yields: f64,
@@ -94,10 +92,9 @@ pub const PLAIN: Style = Style {
     kit: Kit::RIGHT,
     wait: 1.0,
     burst: &[],
-    crosses: 0.4,
     counters: 1.0,
     counter_wait: 1.0,
-    holds_off: 1.0,
+    covers: 1.0,
     yields: 1.0,
     fires_back: 0.15,
     stubborn: 0.0,
@@ -126,9 +123,8 @@ pub const ALL: [Style; 6] = [
         },
         wait: 0.7,
         burst: &[1, 4, 4, 2],
-        crosses: 0.45,
         counters: 0.6,
-        holds_off: 0.2,
+        covers: 0.2,
         yields: 0.0,
         fires_back: 0.4,
         stubborn: 0.8,
@@ -150,9 +146,8 @@ pub const ALL: [Style; 6] = [
             ..Kit::RIGHT
         },
         burst: &[5, 4, 1],
-        crosses: 0.35,
         counters: 0.3,
-        holds_off: 0.4,
+        covers: 0.4,
         yields: 2.0,
         kicks: 0.6,
         lurks: Some((0.25, 1.3)),
@@ -167,10 +162,9 @@ pub const ALL: [Style; 6] = [
         kit: Kit::RIGHT,
         wait: 3.2,
         burst: &[1],
-        crosses: 0.7,
         counters: 2.4,
         counter_wait: 0.15,
-        holds_off: 0.2,
+        covers: 0.2,
         yields: 0.0,
         fires_back: 0.8,
         stubborn: 0.8,
@@ -192,9 +186,8 @@ pub const ALL: [Style; 6] = [
         },
         wait: 1.7,
         burst: &[1],
-        crosses: 1.0,
         counters: 0.5,
-        holds_off: 0.8,
+        covers: 0.8,
         yields: 1.0,
         stubborn: 0.9,
         kicks: 0.6,
@@ -217,9 +210,8 @@ pub const ALL: [Style; 6] = [
         },
         wait: 1.0,
         burst: &[2, 3, 3, 3, 2],
-        crosses: 0.5,
         counters: 0.5,
-        holds_off: 0.25,
+        covers: 0.25,
         yields: 0.0,
         fires_back: 0.3,
         stubborn: 0.9,

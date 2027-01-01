@@ -207,9 +207,9 @@ mod tests {
         for step in 0..900 {
             game.second_player_joins();
             match step {
-                70 | 160 => game.press(LEFT, Act::StepOut),
-                340 | 430 | 520 => game.press(LEFT, Act::StepIn),
-                600 | 680 => game.press(LEFT, Act::Cross),
+                70 | 160 => game.press(LEFT, Act::Left),
+                340 | 430 | 520 => game.press(LEFT, Act::Right),
+                600 | 680 => game.press(LEFT, Act::Punch),
                 _ => {}
             }
             game.step();

@@ -16,7 +16,7 @@ the same name beside it, emptied first.
 
 .PARAMETER Script
 The players' moves, as --script takes them (src/capture.rs lists the steps),
-such as "wait=40:in1:wait=50:jab1:wait=60".
+such as "wait=40:in1:wait=50:punch1:wait=60".
 
 .PARAMETER Gesture
 Both fighters' moves as the engine writes them (--gesture, src/capture.rs), in
@@ -43,11 +43,11 @@ set how long each round lasts and the rest between two (30 and 10): shorter
 rounds film a whole bout, its rests and its decision, in a short film.
 
 .EXAMPLE
-.\tools\film.ps1 -Out output\round.mp4 -Script "wait=40:in1:wait=50:cross1:wait=90" -Seed 3
+.\tools\film.ps1 -Out output\round.mp4 -Script "wait=40:in1:wait=50:punch1:wait=90" -Seed 3
 A round against the computer opponent as it plays, at 1280x720.
 
 .EXAMPLE
-.\tools\film.ps1 -Out output\bout.mp4 -Script "wait=30:in1:wait=60:jab1:wait=900" -Level hard -Rounds 2 -RoundSeconds 10 -BreakSeconds 6
+.\tools\film.ps1 -Out output\bout.mp4 -Script "wait=30:in1:wait=60:punch1:wait=900" -Level hard -Rounds 2 -RoundSeconds 10 -BreakSeconds 6
 A whole bout against the hard opponent, in rounds of ten seconds.
 
 .EXAMPLE

@@ -2,9 +2,9 @@
 //! buttons along the top, the opponent's level among them, the round and its
 //! clock with each fighter's clean hits between them, a tag over each fighter
 //! saying who plays it, and the left fighter's moves as buttons along the
-//! bottom, sized for fingers on a touch screen: its steps at the left, under a
-//! left thumb, and its jab, its cross and its kick at the right, under a right
-//! thumb. Each button shows the key that makes its move, or once the player
+//! bottom, sized for fingers on a touch screen: its steps to the left and to the
+//! right at the left, under a left thumb, and its punch, its kick and its block at the
+//! right, under a right thumb. Each button shows the key that makes its move, or once the player
 //! uses a game controller the controller's own button (`glyphs.rs`). A second
 //! player's keys are written between them. Between rounds a card gives the
 //! score, and once the fight is over a card says who won, with a button to
@@ -33,7 +33,7 @@ use crate::opponent::Level;
 use crate::pads::PadKind;
 
 /// Each fighter's colour on the screen, on its tag and its bar, its count,
-/// and the buttons of its punches and its kick: a light shade of its clothes' (the
+/// and the buttons of its punch, its kick and its block: a light shade of its clothes' (the
 /// engine's `draw/clothes.rs`), blue for the left one, which the player
 /// plays, and red for the right one.
 const FIGHTERS: [Color; 2] = [
@@ -433,8 +433,8 @@ impl Layout {
 }
 
 /// The left fighter's buttons in a window `width` wide, under the line
-/// `bottom` the fighters stand on: at the left its step back and its step in,
-/// at the right its jab, its cross and its kick.
+/// `bottom` the fighters stand on: at the left its step to the left and its step
+/// to the right, at the right its punch, its kick and its block.
 ///
 /// In a window wide enough for the fighters to stand between the two groups, the
 /// three at the right are as wide together as the two at the left, as they were
@@ -460,11 +460,11 @@ fn fighter_buttons(width: f32, bottom: f32, touch: bool) -> Vec<(Button, Rect)> 
     let right = width - MARGIN - strike;
     let next = strike + BUTTON_GAP;
     vec![
-        button(Act::StepOut, MARGIN, step),
-        button(Act::StepIn, MARGIN + step + BUTTON_GAP, step),
-        button(Act::Jab, right - 2.0 * next, strike),
-        button(Act::Cross, right - next, strike),
-        button(Act::Kick, right, strike),
+        button(Act::Left, MARGIN, step),
+        button(Act::Right, MARGIN + step + BUTTON_GAP, step),
+        button(Act::Punch, right - 2.0 * next, strike),
+        button(Act::Kick, right - next, strike),
+        button(Act::Block, right, strike),
     ]
 }
 
@@ -488,11 +488,11 @@ fn round_buttons(width: f32, height: f32) -> Vec<(Button, Rect)> {
     let side = 0.5 * ROUND_GAP_BESIDE;
     let right = width - side - next;
     [
-        (Act::StepOut, side),
-        (Act::StepIn, side + next),
-        (Act::Jab, right - 2.0 * next),
-        (Act::Cross, right - next),
-        (Act::Kick, right),
+        (Act::Left, side),
+        (Act::Right, side + next),
+        (Act::Punch, right - 2.0 * next),
+        (Act::Kick, right - next),
+        (Act::Block, right),
     ]
     .map(|(act, x)| {
         let place = Rect::new(x + 0.5, height - tall, next - 1.0, tall);
@@ -1203,10 +1203,7 @@ fn draw_tags(game: &Game, layout: &Layout, view: rp::View, palette: &Palette) {
             let tall = TAG_HEIGHT + STAMINA_GAP + STAMINA_HEIGHT;
             (at.x as f32 - w * 0.5, at.y as f32 - tall - 10.0)
         };
-        let stamina = game
-            .world
-            .fighter_stamina(fighter)
-            .map_or(1.0, |stamina| stamina.both()) as f32;
+        let stamina = 1.0 - game.arms_lost(fighter) as f32;
         tags.push(Tag {
             text: tag_name(game, fighter).to_string(),
             accent: colour_of(game, fighter),
@@ -1277,47 +1274,29 @@ fn head_top(world: &rp::World, fighter: usize) -> Option<rp::Vec2> {
     })
 }
 
-/// What a fighter's button says: its name, shorter on a narrow window, the
-/// left fighter's key for it, and, for a step, whether it goes toward the
-/// other fighter.
-fn fighter_label(button: Button, narrow: bool) -> (&'static str, &'static str, Option<bool>) {
+/// What a fighter's button says: its name, the left fighter's key for it, and, for
+/// a step, whether it goes to the right.
+fn fighter_label(button: Button) -> (&'static str, &'static str, Option<bool>) {
     match button {
-        Button::Act(_, Act::Jab) => ("JAB", "J", None),
-        Button::Act(_, Act::Cross) => ("CROSS", "K", None),
-        Button::Act(_, Act::Kick) => ("KICK", "L", None),
-        Button::Act(_, Act::StepIn) => (if narrow { "IN" } else { "STEP IN" }, "D", Some(true)),
-        Button::Act(_, Act::StepOut) => {
-            (if narrow { "BACK" } else { "STEP BACK" }, "A", Some(false))
-        }
+        Button::Act(_, Act::Punch) => ("PUNCH", "J", None),
+        Button::Act(_, Act::Kick) => ("KICK", "K", None),
+        Button::Act(_, Act::Block) => ("BLOCK", "L", None),
+        Button::Act(_, Act::Left) => ("LEFT", "A", Some(false)),
+        Button::Act(_, Act::Right) => ("RIGHT", "D", Some(true)),
         _ => ("", "", None),
     }
 }
 
 /// The button of a game controller of `kind` that makes a fighter's move:
-/// the D-pad's way for a step (toward the other fighter is right for the
-/// left fighter), the left trigger for a jab, the right one for a cross, and the
-/// button over that for a kick.
+/// the D-pad's way for a step, the right trigger for a punch, the button over it for
+/// a kick, and the one over the left trigger for a block.
 fn fighter_glyph(button: Button, kind: PadKind) -> Option<Glyph> {
-    let toward = |fighter: usize| {
-        if fighter == LEFT {
-            Way::Right
-        } else {
-            Way::Left
-        }
-    };
-    let away = |fighter: usize| {
-        if fighter == LEFT {
-            Way::Left
-        } else {
-            Way::Right
-        }
-    };
     Some(match button {
-        Button::Act(fighter, Act::StepIn) => Glyph::DPad(toward(fighter)),
-        Button::Act(fighter, Act::StepOut) => Glyph::DPad(away(fighter)),
-        Button::Act(_, Act::Jab) => Glyph::Named(kind.jab_name()),
-        Button::Act(_, Act::Cross) => Glyph::Named(kind.cross_name()),
+        Button::Act(_, Act::Left) => Glyph::DPad(Way::Left),
+        Button::Act(_, Act::Right) => Glyph::DPad(Way::Right),
+        Button::Act(_, Act::Punch) => Glyph::Named(kind.punch_name()),
         Button::Act(_, Act::Kick) => Glyph::Named(kind.kick_name()),
+        Button::Act(_, Act::Block) => Glyph::Named(kind.block_name()),
         _ => return None,
     })
 }
@@ -1330,9 +1309,9 @@ fn draw_button(
     held: bool,
     palette: &Palette,
 ) {
-    let (fighter, accent) = match button {
-        Button::Act(fighter, act) if Act::STRIKES.contains(&act) => (fighter, FIGHTERS[fighter]),
-        Button::Act(fighter, _) => (fighter, palette.hud_border),
+    let accent = match button {
+        Button::Act(_, Act::Left | Act::Right) => palette.hud_border,
+        Button::Act(fighter, _) => FIGHTERS[fighter],
         _ => {
             let label = top_label(
                 button,
@@ -1366,7 +1345,7 @@ fn draw_button(
         draw_round_button(layout, button, rect, held, accent, palette);
         return;
     }
-    let (title, key, toward) = fighter_label(button, layout.narrow);
+    let (title, key, to_the_right) = fighter_label(button);
     // Held down, a button lights up in its own colour.
     let fill = if held {
         with_alpha(accent, 0.5)
@@ -1377,8 +1356,9 @@ fn draw_button(
     draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 2.5, accent);
     let size = if layout.narrow { 14.0 } else { 16.0 };
     let measure = measure_text(title, None, size as u16, 1.0);
-    let arrow = if toward.is_some() { size * 0.55 } else { 0.0 };
-    let gap = if toward.is_some() { 6.0 } else { 0.0 };
+    let steps = to_the_right.is_some();
+    let arrow = if steps { size * 0.55 } else { 0.0 };
+    let gap = if steps { 6.0 } else { 0.0 };
     // Under the name, the controller's button that makes the move while the
     // player uses one, else the key, except on a touch screen.
     let glyph = layout
@@ -1397,15 +1377,15 @@ fn draw_button(
     let width = measure.width + gap + arrow;
     let left = rect.x + (rect.w - width) * 0.5;
     // A step's arrow points the way the fighter goes, on that side of its
-    // name: toward the other fighter is to the right for the left fighter.
-    let right = toward.is_some_and(|toward| toward == (fighter == LEFT));
-    let (text_x, arrow_x) = if right || toward.is_none() {
+    // name.
+    let right = to_the_right == Some(true);
+    let (text_x, arrow_x) = if right || !steps {
         (left, left + measure.width + gap)
     } else {
         (left + arrow + gap, left)
     };
     draw_text(title, text_x, middle + size * 0.32, size, palette.hud_text);
-    if toward.is_some() {
+    if steps {
         draw_arrow(arrow_x, middle, arrow, right, palette.hud_text);
     }
     if let Some(glyph) = glyph {
@@ -1462,7 +1442,7 @@ fn draw_round_button(
     const SIZE: f32 = 14.0;
     const ARROW: f32 = 11.0;
     const KEY_ROOM: f32 = 20.0;
-    let (title, key, toward) = fighter_label(button, true);
+    let (title, key, to_the_right) = fighter_label(button);
     let radius = 0.5 * round_across(layout.width, layout.height);
     let at = rect.center();
     let back = if held {
@@ -1478,17 +1458,16 @@ fn draw_round_button(
         .left
         .and_then(|kind| fighter_glyph(button, kind));
     let shows_key = glyph.is_none() && !layout.touch;
-    let arrow_room = if toward.is_some() { ARROW + 5.0 } else { 0.0 };
+    let arrow_room = to_the_right.map_or(0.0, |_| ARROW + 5.0);
     let key_room = if glyph.is_some() || shows_key {
         KEY_ROOM
     } else {
         0.0
     };
     let mut y = at.y - 0.5 * (arrow_room + SIZE + key_room);
-    if let Some(toward) = toward {
-        // Only the left fighter has buttons: toward the other is to the right.
+    if let Some(right) = to_the_right {
         let x = at.x - 0.5 * ARROW;
-        draw_arrow(x, y + 0.5 * ARROW, ARROW, toward, palette.hud_text);
+        draw_arrow(x, y + 0.5 * ARROW, ARROW, right, palette.hud_text);
     }
     y += arrow_room;
     let measure = |text: &str| measure_text(text, None, SIZE as u16, 1.0).width;
@@ -1517,18 +1496,18 @@ fn draw_second_players_keys(layout: &Layout, palette: &Palette) {
             .find(|(button, _)| *button == wanted)
             .map(|&(_, rect)| rect)
     };
-    let (Some(step_in), Some(jab)) = (
-        rect_of(Button::Act(LEFT, Act::StepIn)),
-        rect_of(Button::Act(LEFT, Act::Jab)),
+    let (Some(step), Some(punch)) = (
+        rect_of(Button::Act(LEFT, Act::Right)),
+        rect_of(Button::Act(LEFT, Act::Punch)),
     ) else {
         return;
     };
-    let (from, to) = (step_in.x + step_in.w, jab.x);
+    let (from, to) = (step.x + step.w, punch.x);
     let switch;
     let mut lines = vec![
         "PLAYER 2 PLAYS THE RIGHT FIGHTER",
         "ARROWS  step",
-        ",  jab     .  cross     /  kick",
+        ",  punch     .  kick     /  block",
     ];
     // With a game controller connected, a second one plays it too.
     if let Some(kind) = layout.prompts.connected {
@@ -1543,7 +1522,7 @@ fn draw_second_players_keys(layout: &Layout, palette: &Palette) {
     if to - from < widest + 24.0 {
         return;
     }
-    let top = jab.y + (jab.h - lines.len() as f32 * (size + 5.0)) * 0.5;
+    let top = punch.y + (punch.h - lines.len() as f32 * (size + 5.0)) * 0.5;
     for (row, line) in lines.iter().enumerate() {
         let measure = measure_text(line, None, size as u16, 1.0);
         draw_text(
@@ -1813,7 +1792,7 @@ mod tests {
                 !layout.low
                     && close(layout.floor, floor)
                     && close(layout.top, top)
-                    && button == Button::Act(LEFT, Act::StepOut)
+                    && button == Button::Act(LEFT, Act::Left)
                     && close(rect.x, x)
                     && close(rect.y, y)
                     && close(rect.w, w)

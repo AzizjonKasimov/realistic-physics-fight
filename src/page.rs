@@ -23,10 +23,12 @@ use crate::pads::{Pad, PadKind};
 /// Something a player does that the page counts the first time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Moment {
-    /// The player's fighter threw a jab or a cross.
+    /// The player's fighter threw a punch.
     Punch,
     /// The player's fighter kicked.
     Kick,
+    /// The player's fighter blocked.
+    Block,
     /// The player's fighter took a step.
     Step,
     /// A second player took over the right fighter.
@@ -53,6 +55,7 @@ impl Moment {
         match self {
             Moment::Punch => "punch",
             Moment::Kick => "kick",
+            Moment::Block => "block",
             Moment::Step => "step",
             Moment::SecondPlayer => "two-players",
             Moment::Restart => "restart",
@@ -183,7 +186,7 @@ pub fn show_pads(pads: &[(u8, PadKind, usize)], prompts: Option<PadKind>) {
 }
 
 /// Tells the page where the buttons are, in the page's pixels, by name:
-/// the left fighter's `jab1`, `cross1`, `kick1`, `in1`, and `out1`, then
+/// the left fighter's `punch1`, `kick1`, `block1`, `left1`, and `right1`, then
 /// `pause`, `restart`, `sound`, `sandbox`, and `level`, and once a fight is
 /// over its card's `again` and `keep`.
 pub fn show_buttons(buttons: &[(Button, Rect)]) {
