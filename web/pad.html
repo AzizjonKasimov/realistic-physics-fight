@@ -112,7 +112,7 @@
   .action:disabled { opacity: 0.5; }
   #status { min-height: 1.4em; }
   /* The controller: a bar saying who you are, then the movement buttons on
-     the left and the punches on the right, for two thumbs. */
+     the left and the punches and the kick on the right, for two thumbs. */
   #pad { gap: 8px; }
   .bar {
     display: flex;
@@ -139,12 +139,17 @@
     gap: 14px;
     touch-action: none;
   }
-  .steps, .punches {
+  .steps, .strikes {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 10px;
     min-height: 0;
   }
+  /* The two punches over the kick, which is as wide as both: three thumbs'
+     widths side by side would be narrow, and the kick is found without
+     looking. */
+  .strikes { grid-template-rows: 1fr 1fr; }
+  .strikes .kick { grid-column: 1 / 3; }
   .key {
     display: flex;
     flex-direction: column;
@@ -163,7 +168,7 @@
   }
   .key .arrow { font-size: 26px; line-height: 1; }
   .key.down { background: var(--fighter); color: #1a1408; border-color: var(--fighter); }
-  .punch { font-size: 22px; border-color: var(--fighter); }
+  .strike { font-size: 22px; border-color: var(--fighter); }
   /* On an upright phone the two halves stack: turning it sideways is
      better, which the hint says. */
   @media (orientation: portrait) {
@@ -201,9 +206,10 @@
         <div class="key left" data-button="left"><span class="arrow">◀</span><span class="label">BACK</span></div>
         <div class="key right" data-button="right"><span class="arrow">▶</span><span class="label">IN</span></div>
       </div>
-      <div class="punches">
-        <div class="key punch" data-button="jab">JAB</div>
-        <div class="key punch" data-button="cross">CROSS</div>
+      <div class="strikes">
+        <div class="key strike" data-button="jab">JAB</div>
+        <div class="key strike" data-button="cross">CROSS</div>
+        <div class="key strike kick" data-button="kick">KICK</div>
       </div>
     </div>
   </section>
@@ -217,8 +223,8 @@
 
     // What each bit of a message to the screen means (phones.js turns them
     // into a controller's buttons): a step in toward the other fighter, a
-    // step back, a jab, and a cross.
-    const BUTTONS = ["in", "back", "jab", "cross"];
+    // step back, a jab, a cross, and a kick.
+    const BUTTONS = ["in", "back", "jab", "cross", "kick"];
     // How often the phone tells the screen what is held even when nothing
     // changed, so the screen knows it is still there (phones.js, SILENT_MS).
     const BEAT_MS = 300;

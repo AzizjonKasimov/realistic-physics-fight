@@ -1,9 +1,9 @@
 //! The screen around the fighters: the game's name and version and its few
 //! buttons along the top, the opponent's level among them, the round and its
-//! clock with each fighter's clean punches between them, a tag over each
-//! fighter saying who plays it, and the left fighter's moves as buttons along
-//! the bottom, sized for fingers on a touch screen: its steps at the left,
-//! under a left thumb, and its jab and its cross at the right, under a right
+//! clock with each fighter's clean hits between them, a tag over each fighter
+//! saying who plays it, and the left fighter's moves as buttons along the
+//! bottom, sized for fingers on a touch screen: its steps at the left, under a
+//! left thumb, and its jab, its cross and its kick at the right, under a right
 //! thumb. Each button shows the key that makes its move, or once the player
 //! uses a game controller the controller's own button (`glyphs.rs`). A second
 //! player's keys are written between them. Between rounds a card gives the
@@ -33,7 +33,7 @@ use crate::opponent::Level;
 use crate::pads::PadKind;
 
 /// Each fighter's colour on the screen, on its tag and its bar, its count,
-/// and the buttons of its punches: a light shade of its clothes' (the
+/// and the buttons of its punches and its kick: a light shade of its clothes' (the
 /// engine's `draw/clothes.rs`), blue for the left one, which the player
 /// plays, and red for the right one.
 const FIGHTERS: [Color; 2] = [
@@ -48,8 +48,13 @@ const MARGIN: f32 = 10.0;
 const CHIP_HEIGHT: f32 = 30.0;
 /// The height of the fighter's buttons, for a mouse and for fingers.
 const MOVE_HEIGHT: [f32; 2] = [106.0, 114.0];
-/// The room between two of the fighter's buttons.
+/// The room between two of the fighter's buttons, and the least between its two
+/// groups of them.
 const BUTTON_GAP: f32 = 6.0;
+const GROUP_GAP: f32 = 16.0;
+/// How wide a button is at most, and how wide one in a window so narrow that the
+/// fighters stand over them is at least.
+const BUTTON_WIDTHS: (f32, f32) = (48.0, 118.0);
 /// The least room left beside the fighters at each side of the window.
 const FIGHTER_SIDE_MARGIN: f64 = 12.0;
 /// How much of the window's width between the fighter's two groups of buttons
@@ -66,12 +71,12 @@ const LEAST_OVER: f32 = 0.5;
 /// rather than get no height at all.
 const LOWEST_HEADS: f32 = 0.36;
 /// A low window's round buttons: how large they are across as a share of the
-/// window's height, and at most of its width; and the least and the most in
-/// pixels. The least is over the 44 a finger needs, and on the smallest phones
-/// they are 60: the 9.6 mm a thumb needs to hit targets one after another as
-/// well as larger ones (Parhi, Karlson and Bederson, 2006).
-const ROUND_SHARE: (f32, f32) = (0.26, 0.15);
-const ROUND_ACROSS: (f32, f32) = (52.0, 84.0);
+/// window's height, where its width has room for all of them; and the least and
+/// the most in pixels. The least is the 44 a finger needs, and on the smallest
+/// phones they are 60: the 9.6 mm a thumb needs to hit targets one after another
+/// as well as larger ones (Parhi, Karlson and Bederson, 2006).
+const ROUND_SHARE: f32 = 0.26;
+const ROUND_ACROSS: (f32, f32) = (44.0, 84.0);
 /// The room between two of them and at the window's sides, and over the
 /// window's lower edge.
 const ROUND_GAP_BESIDE: f32 = 14.0;
@@ -429,29 +434,46 @@ impl Layout {
 
 /// The left fighter's buttons in a window `width` wide, under the line
 /// `bottom` the fighters stand on: at the left its step back and its step in,
-/// at the right its jab and its cross.
+/// at the right its jab, its cross and its kick.
+///
+/// In a window wide enough for the fighters to stand between the two groups, the
+/// three at the right are as wide together as the two at the left, as they were
+/// before he could kick: three as wide as those would leave the fighters no room
+/// on a phone held sideways. In a narrower one all five are as wide as one
+/// another.
 fn fighter_buttons(width: f32, bottom: f32, touch: bool) -> Vec<(Button, Rect)> {
-    let each = ((width * 0.5 - MARGIN - BUTTON_GAP - 8.0) / 2.0).clamp(48.0, 118.0);
-    let next = each + BUTTON_GAP;
-    let button = |act: Act, x: f32| {
-        let place = Rect::new(x, bottom + MARGIN, each, MOVE_HEIGHT[usize::from(touch)]);
+    let (least, most) = BUTTON_WIDTHS;
+    let group = 2.0 * most + BUTTON_GAP;
+    let wide = width - 2.0 * (MARGIN + group) >= OPEN_BETWEEN * width;
+    let count = Act::COUNT as f32;
+    let (step, strike) = if wide {
+        (most, (group - 2.0 * BUTTON_GAP) / 3.0)
+    } else {
+        let room = width - 2.0 * MARGIN - (count - 2.0) * BUTTON_GAP - GROUP_GAP;
+        let each = (room / count).clamp(least, most);
+        (each, each)
+    };
+    let button = |act: Act, x: f32, wide: f32| {
+        let place = Rect::new(x, bottom + MARGIN, wide, MOVE_HEIGHT[usize::from(touch)]);
         (Button::Act(LEFT, act), place)
     };
-    let right = width - MARGIN - each;
+    let right = width - MARGIN - strike;
+    let next = strike + BUTTON_GAP;
     vec![
-        button(Act::StepOut, MARGIN),
-        button(Act::StepIn, MARGIN + next),
-        button(Act::Jab, right - next),
-        button(Act::Cross, right),
+        button(Act::StepOut, MARGIN, step),
+        button(Act::StepIn, MARGIN + step + BUTTON_GAP, step),
+        button(Act::Jab, right - 2.0 * next, strike),
+        button(Act::Cross, right - next, strike),
+        button(Act::Kick, right, strike),
     ]
 }
 
 /// How large a low window's round buttons are across.
 fn round_across(width: f32, height: f32) -> f32 {
-    let (of_height, of_width) = ROUND_SHARE;
     let (least, most) = ROUND_ACROSS;
-    (of_height * height)
-        .min(of_width * width)
+    let each = width / Act::COUNT as f32 - ROUND_GAP_BESIDE;
+    (ROUND_SHARE * height)
+        .min(each - ROUND_GAP_BESIDE / Act::COUNT as f32)
         .clamp(least, most)
 }
 
@@ -468,8 +490,9 @@ fn round_buttons(width: f32, height: f32) -> Vec<(Button, Rect)> {
     [
         (Act::StepOut, side),
         (Act::StepIn, side + next),
-        (Act::Jab, right - next),
-        (Act::Cross, right),
+        (Act::Jab, right - 2.0 * next),
+        (Act::Cross, right - next),
+        (Act::Kick, right),
     ]
     .map(|(act, x)| {
         let place = Rect::new(x + 0.5, height - tall, next - 1.0, tall);
@@ -489,7 +512,7 @@ pub struct Parts {
     /// The buttons along the top: the level, pause, restart, sound, and
     /// the sandbox.
     pub chips: bool,
-    /// The round, its clock, and each fighter's clean punches.
+    /// The round, its clock, and each fighter's clean hits.
     pub round: bool,
     /// The tag over each fighter, with its stamina bar.
     pub tags: bool,
@@ -729,8 +752,8 @@ fn right_fighter(game: &Game) -> &str {
     }
 }
 
-/// The card that ends a fight after its last round: the DECISION on clean
-/// punches, and its two buttons, those in `held` drawn pressed.
+/// The card that ends a fight after its last round: the DECISION on clean hits,
+/// and its two buttons, those in `held` drawn pressed.
 fn draw_ending(
     game: &Game,
     layout: &Layout,
@@ -750,11 +773,11 @@ fn draw_ending(
         None => "A DRAW".to_string(),
     };
     let (most, least) = (yours.max(theirs), yours.min(theirs));
-    let punches = if most == 1 { "punch" } else { "punches" };
+    let hits = if most == 1 { "hit" } else { "hits" };
     let detail = if outcome.winner.is_some() {
-        format!("{most} clean {punches} to {least}")
+        format!("{most} clean {hits} to {least}")
     } else {
-        format!("{most} clean {punches} each")
+        format!("{most} clean {hits} each")
     };
     let (card, choices) = layout.ending(under_the_round(layout));
     let both = format!("{title}: {result}");
@@ -834,14 +857,14 @@ fn draw_choice(
     draw_text(name, left + cap + gap, middle + size * 0.3, size, fade(ink));
 }
 
-/// The card between two rounds: the round that ended, each fighter's clean
-/// punches in it, and when the next begins.
+/// The card between two rounds: the round that ended, each fighter's clean hits
+/// in it, and when the next begins.
 fn draw_break(game: &Game, layout: &Layout, round: u32, palette: &Palette) {
     let [yours, theirs] = game.bout.clean_in(round);
     let you = game.phone_name(LEFT).unwrap_or("YOU");
     let opponent = right_fighter(game);
     let title = format!("END OF ROUND {round}");
-    let score = format!("{you} {yours} - {theirs} {opponent}, clean punches");
+    let score = format!("{you} {yours} - {theirs} {opponent}, clean hits");
     let next = format!(
         "round {} in {}",
         round + 1,
@@ -1062,8 +1085,8 @@ fn round_chip(layout: &Layout) -> Rect {
     }
 }
 
-/// The round under way and its clock, or the rest's, the player's clean
-/// punches at its left and the other fighter's at its right. Once the fight
+/// The round under way and its clock, or the rest's, the player's clean hits
+/// at its left and the other fighter's at its right. Once the fight
 /// is over, the last round and the counts stay; a free fight has no round.
 fn draw_round(game: &Game, layout: &Layout, palette: &Palette) {
     let bout = &game.bout;
@@ -1261,6 +1284,7 @@ fn fighter_label(button: Button, narrow: bool) -> (&'static str, &'static str, O
     match button {
         Button::Act(_, Act::Jab) => ("JAB", "J", None),
         Button::Act(_, Act::Cross) => ("CROSS", "K", None),
+        Button::Act(_, Act::Kick) => ("KICK", "L", None),
         Button::Act(_, Act::StepIn) => (if narrow { "IN" } else { "STEP IN" }, "D", Some(true)),
         Button::Act(_, Act::StepOut) => {
             (if narrow { "BACK" } else { "STEP BACK" }, "A", Some(false))
@@ -1271,7 +1295,8 @@ fn fighter_label(button: Button, narrow: bool) -> (&'static str, &'static str, O
 
 /// The button of a game controller of `kind` that makes a fighter's move:
 /// the D-pad's way for a step (toward the other fighter is right for the
-/// left fighter), the left trigger for a jab, and the right one for a cross.
+/// left fighter), the left trigger for a jab, the right one for a cross, and the
+/// button over that for a kick.
 fn fighter_glyph(button: Button, kind: PadKind) -> Option<Glyph> {
     let toward = |fighter: usize| {
         if fighter == LEFT {
@@ -1292,6 +1317,7 @@ fn fighter_glyph(button: Button, kind: PadKind) -> Option<Glyph> {
         Button::Act(fighter, Act::StepOut) => Glyph::DPad(away(fighter)),
         Button::Act(_, Act::Jab) => Glyph::Named(kind.jab_name()),
         Button::Act(_, Act::Cross) => Glyph::Named(kind.cross_name()),
+        Button::Act(_, Act::Kick) => Glyph::Named(kind.kick_name()),
         _ => return None,
     })
 }
@@ -1305,7 +1331,7 @@ fn draw_button(
     palette: &Palette,
 ) {
     let (fighter, accent) = match button {
-        Button::Act(fighter, Act::Jab | Act::Cross) => (fighter, FIGHTERS[fighter]),
+        Button::Act(fighter, act) if Act::STRIKES.contains(&act) => (fighter, FIGHTERS[fighter]),
         Button::Act(fighter, _) => (fighter, palette.hud_border),
         _ => {
             let label = top_label(
@@ -1502,7 +1528,7 @@ fn draw_second_players_keys(layout: &Layout, palette: &Palette) {
     let mut lines = vec![
         "PLAYER 2 PLAYS THE RIGHT FIGHTER",
         "ARROWS  step",
-        ",  jab     .  cross",
+        ",  jab     .  cross     /  kick",
     ];
     // With a game controller connected, a second one plays it too.
     if let Some(kind) = layout.prompts.connected {
@@ -1753,7 +1779,7 @@ mod tests {
                 84.0,
                 (10.0, 206.0, 118.0, 114.0),
             ),
-            (390.0, 844.0, true, 710.0, 84.0, (10.0, 720.0, 85.5, 114.0)),
+            (390.0, 844.0, true, 710.0, 84.0, (10.0, 720.0, 67.2, 114.0)),
             (
                 800.0,
                 600.0,
@@ -1839,7 +1865,7 @@ mod tests {
         }
     }
 
-    /// The left fighter has a button for each of its four moves, all on the
+    /// The left fighter has a button for each of its five moves, all on the
     /// screen under the fighters, none over another, at every size.
     #[test]
     fn every_move_has_a_button_of_its_own() {

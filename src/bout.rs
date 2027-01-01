@@ -7,15 +7,15 @@
 //! knockdown. The user, 2026-12-29: "I really don't want to stop the fight when
 //! a knockdown happens ... And I don't want to count 10 or 8 anymore.")
 //!
-//! When the last round ends, the fighter who landed more clean punches wins,
-//! as Olympic boxing's computer scoring counted them from 1992 to 2012: a
-//! punch counts that lands on the head or the body, and lands hard. Amateur
+//! When the last round ends, the fighter who landed more clean hits wins, as
+//! Olympic boxing's computer scoring counted punches from 1992 to 2012: a punch
+//! or a kick counts that lands on the head or the body, and lands hard. Amateur
 //! boxing's rules count a blow only with the weight of the body or the
 //! shoulder behind it, and the counting machine was dropped in 2013 for
-//! rewarding light, quick touches; a punch landing slower than
-//! `COUNTING_SPEED`, as a tired arm's may, does not count. Equal counts are a
-//! draw. What a punch struck, and how fast, is the engine's to say
-//! (`rp::World::landed_punches`).
+//! rewarding light, quick touches; a hit landing slower than
+//! `COUNTING_SPEED`, as a tired arm's may, does not count, nor does a kick
+//! below the belt, a foul. Equal counts are a draw. What a hit struck, and how
+//! fast, is the engine's to say (`rp::World::landed_punches`).
 //!
 //! A fight may also be free (`Stage::Free`): no clock and no winner. The
 //! players who keep fighting once a bout is over fight so, and a player does
@@ -23,18 +23,73 @@
 
 use realistic_physics as rp;
 
-/// The slowest a clean punch may land and still count, in metres a second:
-/// low enough that nearly every clean punch counts. A fresh fighter's lands
+/// The slowest a clean hit may land and still count, in metres a second: low
+/// enough that nearly every clean punch counts, and every kick. A fresh fighter's lands
 /// at 6.6 to 7.9 m/s from within its reach (the engine's
 /// `print_ai_punch_speeds`), but the game's first AI, walked in on a fighter
 /// standing still, landed its crosses at 3.1 to 4.0 (2026-12-04), and counted
 /// from 5.9 no fight of its could be won on points.
 pub const COUNTING_SPEED: f64 = 3.0;
+/// What a kick to the body must drive into the belly or the chest to count, in joules:
+/// from there on it hurts him (the engine's `winded.rs`).
+pub const COUNTING_KICK: f64 = 60.0;
+/// How many steps after its first touch a kick to the body is judged, by where it has
+/// driven in by then: 50 ms, in which a kick does nearly all it does. A foot is as long as
+/// a belly is high: in one bout of 2027-01-01 three of five kicks touched the shorts
+/// first, and two of those folded the other over his belly.
+const JUDGED_AFTER: u32 = 3;
 
-/// How many seconds after a clean punch lands a fighter going down counts
-/// as knocked down by it, rather than slipping: a knocked-out fighter is on
-/// the floor within about a second, and one pushed off its feet by a punch
-/// sooner.
+/// Says which blows are judged to have landed, and on what: a punch, and a kick to the
+/// head, as they touch, and a kick to the body once it shows what it did.
+#[derive(Clone, Debug, Default)]
+pub struct Judge {
+    /// Each fighter's kick that is still to be judged, and for how many steps more.
+    kicks: [Option<(u32, rp::LandedPunch)>; 2],
+    judged: Vec<rp::LandedPunch>,
+}
+
+impl Judge {
+    /// Takes in the world's last step.
+    pub fn watch(&mut self, world: &rp::World) {
+        self.judged.clear();
+        for by in 0..2 {
+            let Some((left, mut kick)) = self.kicks[by].take() else {
+                continue;
+            };
+            let did = world.fighter_doing(by).and_then(|doing| doing.kick);
+            let Some(did) = did else {
+                continue;
+            };
+            if left > 0 {
+                self.kicks[by] = Some((left - 1, kick));
+            } else if did.hit >= COUNTING_KICK || did.low > did.hit {
+                kick.struck = if did.low > did.hit {
+                    rp::Struck::Low
+                } else {
+                    rp::Struck::Body
+                };
+                self.judged.push(kick);
+            }
+        }
+        for blow in world.landed_punches() {
+            let waits = blow.kind == rp::PunchKind::Kick && blow.struck != rp::Struck::Head;
+            match self.kicks.get_mut(blow.by).filter(|_| waits) {
+                Some(kick) => *kick = Some((JUDGED_AFTER - 1, *blow)),
+                None => self.judged.push(*blow),
+            }
+        }
+    }
+
+    /// What was judged to have landed at the last step.
+    pub fn landed(&self) -> &[rp::LandedPunch] {
+        &self.judged
+    }
+}
+
+/// How many seconds after a clean hit lands a fighter going down counts as
+/// knocked down by it, rather than slipping: a knocked-out fighter is on the
+/// floor within about a second, as one is whose legs a hard kick to the body
+/// takes, and one pushed off its feet by a punch sooner.
 const KNOCKED_DOWN_SECONDS: f64 = 2.0;
 
 /// How long a bout is.
@@ -72,8 +127,8 @@ pub enum Stage {
     Free,
 }
 
-/// How a bout ended, at its last bell: the fighter with more clean punches
-/// won, or none, a draw.
+/// How a bout ended, at its last bell: the fighter with more clean hits won, or
+/// none, a draw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Outcome {
     pub winner: Option<usize>,
@@ -97,12 +152,11 @@ pub struct Bout {
     /// Seconds left in the round or the rest, and seconds since the bout
     /// ended once it has.
     clock: f64,
-    /// Clean punches each fighter landed in each round, the left fighter's
-    /// first.
+    /// Clean hits each fighter landed in each round, the left fighter's first.
     clean: Vec<[u32; 2]>,
     /// How often each fighter has been knocked down so far.
     knockdowns: [u32; 2],
-    /// Seconds since a clean punch last landed on each fighter.
+    /// Seconds since a clean hit last landed on each fighter.
     hit: [Option<f64>; 2],
     /// Whether each fighter was down on the last step.
     was_down: [bool; 2],
@@ -125,7 +179,7 @@ impl Bout {
         self.stage
     }
 
-    /// Goes on as a free fight, with no clock and no winner, the clean punches
+    /// Goes on as a free fight, with no clock and no winner, the clean hits
     /// counted afresh.
     pub fn go_free(&mut self) {
         *self = Bout {
@@ -173,14 +227,14 @@ impl Bout {
         }
     }
 
-    /// Clean punches each fighter has landed in the whole bout.
+    /// Clean hits each fighter has landed in the whole bout.
     pub fn clean(&self) -> [u32; 2] {
         self.clean
             .iter()
             .fold([0; 2], |sum, round| [sum[0] + round[0], sum[1] + round[1]])
     }
 
-    /// Clean punches each fighter landed in round `round`.
+    /// Clean hits each fighter landed in round `round`.
     pub fn clean_in(&self, round: u32) -> [u32; 2] {
         self.clean
             .get(round.saturating_sub(1) as usize)
@@ -188,10 +242,10 @@ impl Bout {
             .unwrap_or_default()
     }
 
-    /// Lets `dt` seconds of the bout pass, the punches `landed` this step
-    /// counted while a round or a free fight is under way, whether the one they
-    /// struck stands or is `down`, as the engine has it: what the bell marks,
-    /// or a fighter knocked down, if anything.
+    /// Lets `dt` seconds of the bout pass, the punches and kicks `landed` this
+    /// step counted while a round or a free fight is under way, whether the one
+    /// they struck stands or is `down`, as the engine has it: what the bell
+    /// marks, or a fighter knocked down, if anything.
     pub fn tick(&mut self, dt: f64, landed: &[rp::LandedPunch], down: [bool; 2]) -> Option<Bell> {
         if let Stage::Over(_) = self.stage {
             self.clock += dt;
@@ -215,8 +269,8 @@ impl Bout {
                 }
             }
         }
-        // A fighter going down just after a clean punch landed on it is
-        // knocked down; with none, it slipped.
+        // A fighter going down just after a clean hit landed on it is knocked
+        // down; with none, it slipped.
         let knocked_down = (0..2).find(|&fighter| {
             down[fighter]
                 && !self.was_down[fighter]
@@ -269,14 +323,14 @@ impl Bout {
     }
 }
 
-/// Whether a punch that struck `struck` landed clean: on the head or the
-/// body, not on a leg.
+/// Whether a punch or a kick that struck `struck` landed clean: on the head or
+/// the body, not below the belt nor on a leg.
 pub fn clean(struck: rp::Struck) -> bool {
     matches!(struck, rp::Struck::Head | rp::Struck::Body)
 }
 
-/// Whether a landed punch counts toward the decision: clean, and hard, its
-/// fist landing at `COUNTING_SPEED` or faster.
+/// Whether a landed punch or kick counts toward the decision: clean, and hard,
+/// its fist or foot landing at `COUNTING_SPEED` or faster.
 pub fn counts(punch: &rp::LandedPunch) -> bool {
     clean(punch.struck) && punch.speed >= COUNTING_SPEED
 }
@@ -349,6 +403,26 @@ mod tests {
             bout.outcome().map(|(outcome, _)| outcome),
             Some(Outcome { winner: Some(0) })
         );
+    }
+
+    /// A kick to the body or the head counts as a punch does, and one below the
+    /// belt does not.
+    #[test]
+    fn a_kick_counts_but_not_below_the_belt() {
+        let mut bout = Bout::new(Rules::default());
+        let kick = |by: usize, struck: rp::Struck| rp::LandedPunch {
+            kind: rp::PunchKind::Kick,
+            speed: 14.0,
+            ..punch(by, struck)
+        };
+        let landed = [
+            kick(0, rp::Struck::Body),
+            kick(0, rp::Struck::Head),
+            kick(1, rp::Struck::Low),
+            kick(1, rp::Struck::Leg),
+        ];
+        play(&mut bout, 1.0, &landed);
+        assert_eq!(bout.clean(), [2, 0]);
     }
 
     /// A clean punch landing slower than `COUNTING_SPEED` does not count; it

@@ -1,6 +1,7 @@
-//! The big hits: a punch that lands really hard is shown in slow motion from
-//! before its fist touches, near the head it strikes, and if it dazes the
-//! fighter or knocks him out, until his legs have given way. The user's idea
+//! The big hits: a punch or a kick that lands really hard is shown in slow
+//! motion from before its fist or foot touches, near what it strikes, and if it
+//! dazes the fighter, knocks him out, or folds him over his belly, until his
+//! legs have given way. The user's idea
 //! (2026-12-26): "maybe some slow motion when some hard hit is happening, for
 //! example like in Mortal Kombat". Any other punch that lands fast holds the
 //! picture for a few frames as the fist touches, as fighting games do (hit
@@ -43,6 +44,12 @@ use crate::game::{LEFT, RIGHT};
 pub const HARD: f64 = 28.0;
 /// One this hard is shown however soon after the last.
 const HARDEST: f64 = 31.0;
+/// How much energy a kick must drive into a belly or a chest to be a hard hit,
+/// in joules; one of 250 hurts as much as a blow there can, and nearly every
+/// one over 230 puts a fighter down (the engine's `winded.rs`). One over that is
+/// shown however soon after the last.
+pub const HARD_KICK: f64 = 190.0;
+const HARDEST_KICK: f64 = 230.0;
 /// How long after one slow motion ended a hard hit begins the next, in
 /// seconds. A knockout is always shown.
 const REST_SECONDS: f64 = 5.0;
@@ -69,12 +76,21 @@ const QUICKENS_IN: f64 = 0.10;
 /// What is being shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// A fist touching: the picture holds.
+    /// A fist or a foot touching: the picture holds.
     Touch,
-    /// A hard hit.
+    /// A hard hit on a head.
     Hard,
     /// A hit that knocked a fighter out.
     Out,
+    /// A hard kick to a body, which folds him over it.
+    Kick,
+}
+
+/// What of a fighter a hit struck, where the camera pushes in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Head,
+    Body,
 }
 
 /// How a moment goes from the touch on, in seconds of the player's time, and
@@ -125,6 +141,17 @@ impl Kind {
                 back: 0.6,
                 push: 1.0,
             },
+            // He folds over it at once, and his legs go half a second of the
+            // fight later: it runs 0.64 seconds of it until the end of `give`.
+            Kind::Kick => Course {
+                still: 0.09,
+                speed: 0.13,
+                slow: 0.8,
+                legs: 0.36,
+                give: 1.5,
+                back: 0.55,
+                push: 1.0,
+            },
         }
     }
 }
@@ -145,20 +172,55 @@ const PUSH_OUT_SECONDS: f64 = 0.55;
 pub struct Hit {
     pub by: usize,
     pub on: usize,
-    /// When its fist touched, in steps of the fight.
+    pub place: Place,
+    /// When its fist or foot touched, in steps of the fight.
     pub touched: f64,
     pub out: bool,
 }
 
-/// A punch that landed clean: in which step, when in it, whose, whether on the
-/// head, and how long the picture holds for it.
+/// A punch or a kick that landed clean: in which step, when in it, whose, on
+/// what, and how long the picture holds for a punch.
 #[derive(Clone, Copy, Debug)]
 struct Landing {
     step: u64,
     touched: f64,
     by: usize,
-    head: bool,
+    place: Place,
+    kick: bool,
     holds: f64,
+}
+
+impl Landing {
+    /// What a kick has driven into the belly or the chest it landed on so far,
+    /// in joules.
+    fn driven(&self, world: &rp::World) -> f64 {
+        let kick = world.fighter_doing(self.by).and_then(|doing| doing.kick);
+        kick.map_or(0.0, |kick| kick.hit)
+    }
+
+    /// Whether it has turned out a hard hit on `on` by now, and one so hard
+    /// that it is shown however soon after the last.
+    fn hard(&self, world: &rp::World, on: usize) -> (bool, bool) {
+        let (is, hard, hardest) = match self.place {
+            Place::Head => (world.head_blow_so_far(on), HARD, HARDEST),
+            Place::Body if self.kick => (self.driven(world), HARD_KICK, HARDEST_KICK),
+            Place::Body => return (false, false),
+        };
+        (is >= hard, is >= hardest)
+    }
+
+    /// How long the picture holds on its touch, in seconds: for a punch the
+    /// longer the faster it landed, for a kick to the body the more it drives
+    /// in.
+    fn held(&self, world: &rp::World) -> f64 {
+        if self.kick && self.place == Place::Body {
+            // (From the lightest that hurts, which counts.)
+            let felt = crate::bout::COUNTING_KICK;
+            let share = (self.driven(world) - felt) / (HARD_KICK - felt);
+            return HOLD_SECONDS * share.clamp(0.0, 1.0);
+        }
+        self.holds
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -182,9 +244,10 @@ pub struct Impact {
     /// How fast the fight runs now.
     speed: f64,
     /// How far the camera has pushed in, drawing back once its moment is over,
-    /// and on whose head.
+    /// on whom, and on what of him.
     push: f64,
     on: usize,
+    place: Place,
     /// Seconds since the last slow motion ended.
     rested: f64,
     /// The last punch that landed on each fighter, while its blow passes; how
@@ -203,6 +266,7 @@ impl Default for Impact {
             speed: 1.0,
             push: 0.0,
             on: LEFT,
+            place: Place::Head,
             rested: REST_SECONDS,
             landings: [None; 2],
             dazed: [0; 2],
@@ -236,13 +300,21 @@ impl Impact {
     /// punch has just turned out a hard hit that is worth showing.
     pub fn watch(&mut self, world: &rp::World, step: u64) -> Option<Hit> {
         for punch in world.landed_punches() {
-            if crate::bout::clean(punch.struck) {
+            // (A kick is judged by what it drives in, whatever its foot touched first.)
+            let kick = punch.kind == rp::PunchKind::Kick;
+            if kick || crate::bout::clean(punch.struck) {
                 let fast = (punch.speed - HOLD_FROM) / (HOLD_TO - HOLD_FROM);
+                let place = if punch.struck == rp::Struck::Head {
+                    Place::Head
+                } else {
+                    Place::Body
+                };
                 self.landings[punch.on] = Some(Landing {
                     step,
                     touched: step as f64 - 1.0 + punch.at,
                     by: punch.by,
-                    head: punch.struck == rp::Struck::Head,
+                    place,
+                    kick,
                     holds: HOLD_SECONDS * fast.clamp(0.0, 1.0),
                 });
             }
@@ -253,16 +325,18 @@ impl Impact {
             self.note(world, on);
             let went_out = self.out[on] && !was.2;
             let landing = self.landings[on];
-            if let Some(landing) = landing.filter(|landing| landing.head) {
-                let turned = world.head_blow_so_far(on);
-                let rested = self.rested >= REST_SECONDS || turned >= HARDEST;
-                if !self.slowed() && (went_out || turned >= HARD && rested) {
+            if let Some(landing) = landing {
+                let (hard, hardest) = landing.hard(world, on);
+                let rested = self.rested >= REST_SECONDS || hardest;
+                let out = went_out && landing.place == Place::Head;
+                if !self.slowed() && (out || hard && rested) {
                     self.landings[on] = None;
                     hit = Some(Hit {
                         by: landing.by,
                         on,
+                        place: landing.place,
                         touched: landing.touched,
-                        out: went_out,
+                        out,
                     });
                     continue;
                 }
@@ -282,14 +356,16 @@ impl Impact {
                         shown.went_down();
                     }
                 }
-                None if went_out => self.begin(Kind::Out, on, 0.0),
+                None if went_out => self.begin(Kind::Out, on, Place::Head, 0.0),
                 None => {
                     // Not hard so far, a step after it landed: the picture
                     // holds on its touch.
                     let landed = landing.filter(|landing| step == landing.step + 1);
-                    let holds = landed.map_or(0.0, |landing| landing.holds);
-                    if holds > 0.0 && self.shown.is_none() {
-                        self.begin(Kind::Touch, on, holds);
+                    let holds = landed.map_or(0.0, |landing| landing.held(world));
+                    if let Some(landing) = landed.filter(|_| holds > 0.0) {
+                        if self.shown.is_none() {
+                            self.begin(Kind::Touch, on, landing.place, holds);
+                        }
                     }
                 }
             }
@@ -303,8 +379,12 @@ impl Impact {
     /// Begins to show `hit`, from before its fist touches if the fight could go
     /// back there.
     pub fn show(&mut self, hit: &Hit, from_before: bool) {
-        let kind = if hit.out { Kind::Out } else { Kind::Hard };
-        self.begin(kind, hit.on, 0.0);
+        let kind = match hit.place {
+            _ if hit.out => Kind::Out,
+            Place::Head => Kind::Hard,
+            Place::Body => Kind::Kick,
+        };
+        self.begin(kind, hit.on, hit.place, 0.0);
         if let Some(shown) = self.shown.as_mut().filter(|_| from_before) {
             shown.touches = Some(hit.touched);
             self.push = CUT_IN;
@@ -332,19 +412,18 @@ impl Impact {
         !self.slowed()
     }
 
-    fn begin(&mut self, kind: Kind, on: usize, holds: f64) {
+    fn begin(&mut self, kind: Kind, on: usize, place: Place, holds: f64) {
         self.shown = Some(Shown {
             kind,
             touches: None,
             since: 0.0,
             holds,
-            give: if kind == Kind::Out {
-                kind.course().give
-            } else {
-                0.0
+            give: match kind {
+                Kind::Out | Kind::Kick => kind.course().give,
+                Kind::Hard | Kind::Touch => 0.0,
             },
         });
-        self.on = on;
+        (self.on, self.place) = (on, place);
     }
 
     /// Lets a frame of `seconds` of the player's time pass, the screen having
@@ -409,9 +488,10 @@ impl Impact {
         speed
     }
 
-    /// How far the camera has pushed in, from 0 to 1, and on whose head.
-    pub fn push(&self) -> (f64, usize) {
-        (smooth(self.push), self.on)
+    /// How far the camera has pushed in, from 0 to 1, on whom, and on what of
+    /// him.
+    pub fn push(&self) -> (f64, usize, Place) {
+        (smooth(self.push), self.on, self.place)
     }
 
     /// What is being shown now, if anything.
@@ -471,15 +551,20 @@ mod tests {
         let hit = Hit {
             by: LEFT,
             on: RIGHT,
+            place: if kind == Kind::Kick {
+                Place::Body
+            } else {
+                Place::Head
+            },
             touched: 100.4,
             out: kind == Kind::Out,
         };
         let mut now = hit.touched;
-        if matches!(kind, Kind::Hard | Kind::Out) {
+        if matches!(kind, Kind::Hard | Kind::Out | Kind::Kick) {
             impact.show(&hit, from_before);
             now -= if from_before { FROM_BEFORE } else { 0.0 };
         } else {
-            impact.begin(kind, RIGHT, 0.05);
+            impact.begin(kind, RIGHT, Place::Head, 0.05);
         }
         let (mut speeds, mut pushes, mut touch) = (Vec::new(), Vec::new(), None);
         while impact.showing().is_some() {
@@ -499,12 +584,13 @@ mod tests {
     /// A hard hit is seen coming for half a second or more in slow motion, the
     /// picture stands still on its touch, and the head goes back slowly for a
     /// second; a knockout's is slower and longer still, and gives the fall time
-    /// too.
+    /// too, as a hard kick's does.
     #[test]
     fn a_hard_hit_is_shown_slowly_from_before_its_touch() {
         for (kind, slowest, before, after) in [
             (Kind::Hard, 0.14, 0.5..0.9, 1.0..1.3),
             (Kind::Out, 0.10, 0.7..1.2, 1.6..2.1),
+            (Kind::Kick, 0.14, 0.5..0.9, 0.7..1.0),
         ] {
             let (speeds, _, touch) = play(kind, true);
             let touch = touch.expect("it never came to the touch");
@@ -520,11 +606,16 @@ mod tests {
     }
 
     /// Every moment gives the fight back at its own speed, smoothly, and none
-    /// keeps the player waiting: a hard hit three seconds at the most, a
-    /// knockout six.
+    /// keeps the player waiting: a hard hit three seconds at the most, a hard
+    /// kick, which may take his legs, four, and a knockout six.
     #[test]
     fn a_moment_gives_the_fight_back() {
-        for (kind, most) in [(Kind::Touch, 0.1), (Kind::Hard, 3.0), (Kind::Out, 6.0)] {
+        for (kind, most) in [
+            (Kind::Touch, 0.1),
+            (Kind::Hard, 3.0),
+            (Kind::Kick, 4.0),
+            (Kind::Out, 6.0),
+        ] {
             let (speeds, ..) = play(kind, true);
             let lasts = speeds.len() as f64 * FRAME;
             assert!(lasts <= most, "{kind:?} takes {lasts:.2} s");
@@ -545,7 +636,7 @@ mod tests {
     fn a_dazing_hit_shows_his_legs_give_way() {
         let lasts = |down_after: Option<f64>| {
             let mut impact = Impact::default();
-            impact.begin(Kind::Hard, RIGHT, 0.0);
+            impact.begin(Kind::Hard, RIGHT, Place::Head, 0.0);
             impact.shown.as_mut().unwrap().give = Kind::Hard.course().give;
             let (mut frames, mut legs) = (0, 0);
             while let Some(shown) = &mut impact.shown {

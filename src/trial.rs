@@ -79,7 +79,7 @@ use realistic_physics as rp;
 use crate::bout::{self, Outcome, Rules};
 use crate::controls::Act;
 use crate::game::{Feel, Game, LEFT, RIGHT};
-use crate::opponent::{Level, CLOSE, REACH};
+use crate::opponent::{self, Level, CLOSE, KICKS, REACH};
 use crate::style::{self, Style};
 
 /// A scripted player for the left fighter.
@@ -104,10 +104,16 @@ pub enum Player {
     /// Hammers the punch buttons as the spammer does, and steps in after an
     /// opponent who steps out of its reach.
     Presser,
+    /// Steps to where a kick lands and hammers the kick button: a kick the
+    /// moment the last is over.
+    Kicker,
+    /// Fights as the boxer does, and kicks too: half of the time in place of a
+    /// step into a punch's reach, and one strike in six from there.
+    Kickboxer,
 }
 
 impl Player {
-    pub const ALL: [Player; 7] = [
+    pub const ALL: [Player; 9] = [
         Player::Idle,
         Player::Jabber,
         Player::Boxer,
@@ -115,6 +121,8 @@ impl Player {
         Player::Target,
         Player::Spammer,
         Player::Presser,
+        Player::Kicker,
+        Player::Kickboxer,
     ];
 }
 
@@ -144,6 +152,7 @@ impl Script {
         self.keys.push(match act {
             Act::Jab => "jab1",
             Act::Cross => "cross1",
+            Act::Kick => "kick1",
             Act::StepIn => "in1",
             Act::StepOut => "out1",
         });
@@ -162,7 +171,15 @@ impl Script {
         let doing = game.world.fighter_doing(LEFT).unwrap_or_default();
         self.keys.clear();
         self.wait -= dt;
-        let busy = doing.step.is_some() || doing.punch.is_some();
+        let busy = doing.step.is_some() || doing.punch.is_some() || doing.kick.is_some();
+        if self.player == Player::Kicker {
+            if apart > KICKS.1 && !busy {
+                self.press(game, Act::StepIn);
+            } else if apart <= KICKS.1 && !busy {
+                self.press(game, Act::Kick);
+            }
+            return;
+        }
         if matches!(self.player, Player::Spammer | Player::Presser) {
             if self.player == Player::Presser && apart > REACH {
                 if !busy {
@@ -183,18 +200,29 @@ impl Script {
         if self.player == Player::Idle || busy || self.wait > 0.0 {
             return;
         }
+        let kickboxes = self.player == Player::Kickboxer;
         if apart > REACH {
+            if kickboxes && apart <= KICKS.1 && self.unit() < 0.5 {
+                self.press(game, Act::Kick);
+                self.wait = 0.5 + 0.7 * self.unit();
+                return;
+            }
             self.press(game, Act::StepIn);
             self.wait = 0.2;
             return;
         }
+        if kickboxes && apart >= KICKS.0 && self.unit() < 1.0 / 6.0 {
+            self.press(game, Act::Kick);
+            self.wait = 0.5 + 0.7 * self.unit();
+            return;
+        }
         match self.player {
-            Player::Idle | Player::Target | Player::Spammer | Player::Presser => {}
+            Player::Idle | Player::Target | Player::Spammer | Player::Presser | Player::Kicker => {}
             Player::Jabber => {
                 self.press(game, Act::Jab);
                 self.wait = 0.8 + 0.4 * self.unit();
             }
-            Player::Boxer | Player::Paced => {
+            Player::Boxer | Player::Paced | Player::Kickboxer => {
                 let draw = self.unit();
                 if apart < CLOSE && draw < 0.15 {
                     self.press(game, Act::StepOut);
@@ -271,8 +299,20 @@ pub struct Tally {
     /// those that landed on the body.
     pub thrown: [u32; 2],
     pub clean: [u32; 2],
-    /// Of the clean punches, those hard enough to count (`bout::counts`).
+    /// Of the clean punches and kicks, those hard enough to count
+    /// (`bout::counts`).
     pub counted: [u32; 2],
+    /// Kicks each fighter made, those that landed, and of them those that landed
+    /// clean; the energy the ones that landed drove into a belly or a chest, in
+    /// joules, added up; and how often one was followed by its fall within
+    /// `KICKED_DOWN_SECONDS`.
+    pub kicks: [u32; 2],
+    pub kicks_landed: [u32; 2],
+    pub kicks_clean: [u32; 2],
+    pub kicks_joules: [f64; 2],
+    pub kicked_down: [u32; 2],
+    /// Seconds each fighter stood folded over his belly by them.
+    pub folded: [f64; 2],
     pub to_body: [u32; 2],
     /// The fist speeds of each fighter's clean punches, in metres a second,
     /// added up, and how many landed under each of `SLOW_SPEEDS`.
@@ -319,6 +359,8 @@ pub struct Tally {
     pub longest_down: [f64; 2],
     pub thrown_down: [u32; 2],
     pub hit_down: [u32; 2],
+    /// Those of them that count (`bout::counts`).
+    pub counted_down: [u32; 2],
     pub hurt_down: [u32; 2],
     /// How many blows to its head dazed each fighter on its feet
     /// (`rp::World::rocked`), and after how many of them it was down within `DAZED_FALL_SECONDS`.
@@ -333,6 +375,10 @@ pub struct Tally {
 /// How soon after a blow dazed it a fighter's fall counts as that blow's, in
 /// seconds: the daze is deepest for the first and gone after some eight.
 const DAZED_FALL_SECONDS: f64 = 3.0;
+
+/// How soon after a kick landed on it a fighter's fall counts as that kick's, in
+/// seconds: one whose legs it takes is down 0.6 to 0.9 after it.
+const KICKED_DOWN_SECONDS: f64 = 1.5;
 
 /// How far apart, in body heights between where they stand, two fighters are
 /// pressed together: their chests all but touch (about 53 cm, where a punch has
@@ -419,6 +465,9 @@ pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rul
     let dt = game.world.materials().fixed_dt;
     let mut tally = Tally::default();
     let mut punching = [false; 2];
+    // The kick each fighter is making: how old it is, and what it has driven in.
+    let mut kicking: [Option<(f64, f64)>; 2] = [None; 2];
+    let mut kicked: [Option<f64>; 2] = [None; 2];
     let mut stepping = false;
     let mut pressed_now = 0.0;
     let mut came_back: Option<f64> = None;
@@ -475,9 +524,9 @@ pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rul
     let mut unpressed = 0;
     let mut gesture: Vec<String> = Vec::new();
     let mut waited = 0;
-    // `RP_TRACE_BOUT`'s landings: when each fighter's last punch key came, how
-    // far apart they then stood, and whether it was a cross.
-    let mut keyed = [(0.0, 0.0, false); 2];
+    // `RP_TRACE_BOUT`'s landings: when each fighter's last punch or kick key came,
+    // and how far apart they then stood.
+    let mut keyed = [(0.0, 0.0); 2];
     let mut measured = [0; 2];
     let mut cost = Cost::from_env();
     if cost.is_some() {
@@ -575,8 +624,8 @@ pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rul
             }
         }
         for &(fighter, made) in &moves {
-            if matches!(made, rp::Move::Jab | rp::Move::Cross) {
-                keyed[fighter] = (clock, apart, made == rp::Move::Cross);
+            if matches!(made, rp::Move::Jab | rp::Move::Cross | rp::Move::Kick) {
+                keyed[fighter] = (clock, apart);
             }
         }
         if let (Some(cost), Some(started)) = (cost.as_mut(), started) {
@@ -617,6 +666,17 @@ pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rul
                 came_back = Some(clock);
             }
             punching[fighter] = now;
+            let kick = doing.kick.map(|kick| (kick.age, kick.hit));
+            let begins = match (kicking[fighter], kick) {
+                (None, Some(_)) => true,
+                (Some((was, _)), Some((is, _))) => is < was,
+                _ => false,
+            };
+            tally.kicks[fighter] += u32::from(begins);
+            if let (Some((_, drove)), true) = (kicking[fighter], begins || kick.is_none()) {
+                tally.kicks_joules[fighter] += drove;
+            }
+            kicking[fighter] = kick;
             if fighter == RIGHT {
                 if let (Some(step), false) = (doing.step, stepping) {
                     tally.opponent_steps[usize::from(step.forward)] += 1;
@@ -736,14 +796,17 @@ pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rul
                     / rp::world_frame().height
             };
             println!(
-                "{clock:5.1}s {}: apart {:.2} (P {:+.2}, O {:+.2}) tired P {:.3} O {:.3}; opponent {}{}{}",
+                "{clock:5.1}s {}: apart {:.2} (P {:+.2}{}, O {:+.2}{}) tired P {:.3} O {:.3}; opponent {}{}{}{}",
                 stage_name(&game.bout),
                 game.apart(),
                 stands(LEFT),
+                hurt_word(&game, LEFT),
                 stands(RIGHT),
+                hurt_word(&game, RIGHT),
                 game.tiredness(LEFT),
                 game.tiredness(RIGHT),
                 if doing.punch.is_some() { "punch " } else { "" },
+                if doing.kick.is_some() { "kick " } else { "" },
                 match doing.step {
                     Some(step) if step.forward => "step in ",
                     Some(_) => "step back ",
@@ -756,7 +819,14 @@ pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rul
             tally.knocked_down = game.bout.knockdowns();
         }
         for fighter in [LEFT, RIGHT] {
+            let folds = (game.world.winded(fighter)).is_some_and(opponent::folds_over);
+            if folds && !game.world.fighter_fallen(fighter) {
+                tally.folded[fighter] += dt;
+            }
             if game.world.fighter_fallen(fighter) {
+                let by_it = kicked[fighter].is_some_and(|at| clock - at <= KICKED_DOWN_SECONDS);
+                tally.kicked_down[fighter] += u32::from(by_it && down_for[fighter] == 0.0);
+                kicked[fighter] = None;
                 tally.fell = true;
                 tally.down[fighter] += dt;
                 down_for[fighter] += dt;
@@ -798,12 +868,18 @@ pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rul
                     .count() as u32;
             }
         }
+        for kick in game.judge.landed() {
+            if kick.kind == rp::PunchKind::Kick && bout::clean(kick.struck) {
+                tally.kicks_clean[kick.by] += 1;
+                tally.counted[kick.by] += u32::from(bout::counts(kick));
+            }
+        }
         for punch in game.world.landed_punches() {
             // Each landing's speed beside what may have slowed it: how long
             // after its key it came, from how far apart, and how much
             // strength its fighter's arms had left.
             if std::env::var("RP_TRACE_BOUT").is_ok() {
-                let (at, from, cross) = keyed[punch.by];
+                let (at, from) = keyed[punch.by];
                 let arms = game
                     .world
                     .fighter_stamina(punch.by)
@@ -811,7 +887,7 @@ pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rul
                 println!(
                     "landing {clock:.2} {} {} on {:?} {:.2} m/s {:.2} kg key {:.3} s ago from {from:.3} now {:.3} arms {:.2} {:.2}",
                     if punch.by == LEFT { "P" } else { "O" },
-                    if cross { "cross" } else { "jab" },
+                    format!("{:?}", punch.kind).to_lowercase(),
                     punch.struck,
                     punch.speed,
                     punch.weight,
@@ -821,10 +897,18 @@ pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rul
                     arms[1],
                 );
             }
+            if punch.kind == rp::PunchKind::Kick {
+                tally.kicks_landed[punch.by] += 1;
+                kicked[punch.on] = Some(clock);
+                continue;
+            }
             if bout::clean(punch.struck) {
                 tally.clean[punch.by] += 1;
                 tally.counted[punch.by] += u32::from(bout::counts(punch));
-                tally.hit_down[punch.on] += u32::from(game.world.fighter_fallen(punch.on));
+                if game.world.fighter_fallen(punch.on) {
+                    tally.hit_down[punch.on] += 1;
+                    tally.counted_down[punch.on] += u32::from(bout::counts(punch));
+                }
                 tally.clean_speed[punch.by] += punch.speed;
                 for (slow, &speed) in tally.slow[punch.by].iter_mut().zip(&SLOW_SPEEDS) {
                     *slow += u32::from(punch.speed < speed);
@@ -1082,6 +1166,19 @@ fn posture(game: &Game, fighter: usize) -> String {
     )
 }
 
+/// What keeps `fighter` from fighting now, in a word, as `RP_TRACE_BOUT` prints it:
+/// down, or folded over his belly by a kick.
+fn hurt_word(game: &Game, fighter: usize) -> &'static str {
+    let folded = (game.world.winded(fighter)).is_some_and(|hurt| opponent::folds_over(hurt));
+    if game.world.fighter_fallen(fighter) {
+        " down"
+    } else if folded {
+        " folded"
+    } else {
+        ""
+    }
+}
+
 /// Where `bout` stands, in a word or two, as the trial prints it.
 fn stage_name(bout: &bout::Bout) -> String {
     match bout.stage() {
@@ -1099,6 +1196,7 @@ fn move_word(fighter: usize, made: rp::Move) -> String {
     match made {
         rp::Move::Jab => format!("jab{who}"),
         rp::Move::Cross => format!("cross{who}"),
+        rp::Move::Kick => format!("kick{who}"),
         rp::Move::StepIn => format!("step{who}=in"),
         rp::Move::StepOut => format!("step{who}=out"),
         rp::Move::Shoved(newton_seconds) => format!("shove{who}={newton_seconds}"),
@@ -1396,7 +1494,9 @@ mod tests {
     /// the shape of the head: a face took the two from 24 in a hundred apart to
     /// 15 without a change in what either scores. The limit lies about halfway
     /// between the two as they are and hammering as good as careful play, over
-    /// eight bouts each.
+    /// eight bouts each. And of those thrown at a fighter on his feet: one on the
+    /// floor they pass over, whoever throws them, and he lies there the longer the
+    /// harder he was hit, a third of the time by the strongest bodies (2027-01-01).
     #[test]
     fn a_masher_tires_and_wastes_its_punches() {
         const BOUTS: usize = 8;
@@ -1419,7 +1519,8 @@ mod tests {
         );
         let scored = |bouts: &[Tally]| {
             let sum = |of: fn(&Tally) -> u32| -> f64 { bouts.iter().map(of).sum::<u32>().into() };
-            sum(|bout| bout.counted[LEFT]) / sum(|bout| bout.thrown[LEFT]).max(1.0)
+            sum(|bout| bout.counted[LEFT] - bout.counted_down[RIGHT])
+                / sum(|bout| bout.thrown[LEFT] - bout.thrown_down[RIGHT]).max(1.0)
         };
         assert!(
             scored(masher) < scored(careful) - 0.08,
@@ -1486,7 +1587,7 @@ mod tests {
                 rested < 2
                     || moves
                         .iter()
-                        .all(|(_, made)| !matches!(made, rp::Move::Jab | rp::Move::Cross)),
+                        .all(|(_, made)| matches!(made, rp::Move::StepIn | rp::Move::StepOut)),
                 "a punch was asked for {rested} steps into the rest: {moves:?}"
             );
             for fighter in [LEFT, RIGHT] {
@@ -1680,7 +1781,7 @@ mod tests {
                 tally.clean_speed[fighter] / f64::from(tally.clean[fighter].max(1))
             };
             println!(
-                "{:<7} {:<8} {:>4}  {:>6}/{:<6} {:>6}/{:<6} {:>6}/{:<6} {:>6.1}/{:<6.1} {:>17} {:>17} {:>6} {:>8} {:>5.0}s {:>4}/{:<4}  {:?}{}  tired P {:.2} (most {:.2}) O {:.2} (most {:.2}), pressed together {:.0} s ({:.0} on end), dazed {}/{} times, down after {}/{}, knocked down {}/{}, on the floor {:.1}/{:.1} s, the longest {:.1}/{:.1}, hit there {} of {}/{} of {}, hurt there {}/{}",
+                "{:<7} {:<8} {:>4}  {:>6}/{:<6} {:>6}/{:<6} {:>6}/{:<6} {:>6.1}/{:<6.1} {:>17} {:>17} {:>6} {:>8} {:>5.0}s {:>4}/{:<4}  {:?}{}  tired P {:.2} (most {:.2}) O {:.2} (most {:.2}), kicks {}/{}, {}/{} landed, {}/{} clean, {:.0}/{:.0} J each, down after {}/{}, folded {:.1}/{:.1} s, pressed together {:.0} s ({:.0} on end), dazed {}/{} times, down after {}/{}, knocked down {}/{}, on the floor {:.1}/{:.1} s, the longest {:.1}/{:.1}, hit there {} of {}/{} of {}, hurt there {}/{}",
                 level.name(),
                 format!("{player:?}").to_lowercase(),
                 seed,
@@ -1705,6 +1806,18 @@ mod tests {
                 tally.most_tired[0],
                 tally.tiredness[1],
                 tally.most_tired[1],
+                tally.kicks[0],
+                tally.kicks[1],
+                tally.kicks_landed[0],
+                tally.kicks_landed[1],
+                tally.kicks_clean[0],
+                tally.kicks_clean[1],
+                tally.kicks_joules[0] / f64::from(tally.kicks_landed[0].max(1)),
+                tally.kicks_joules[1] / f64::from(tally.kicks_landed[1].max(1)),
+                tally.kicked_down[0],
+                tally.kicked_down[1],
+                tally.folded[0],
+                tally.folded[1],
                 tally.pressed,
                 tally.pressed_longest,
                 tally.dazed[0],

@@ -318,14 +318,15 @@ fn print_hits() {
 
 /// How often slow motion comes, how much of the player's time it takes, and how
 /// the picture cuts to a hard hit: each opponent's bout played frame by frame,
-/// as the game's loop does, with one careful player and one who presses.
+/// as the game's loop does, with one careful player, one who presses, and one
+/// who kicks too.
 #[test]
 #[ignore = "prints how often the fight slows down; run with --ignored --nocapture"]
 fn print_moments() {
     const FRAME: f64 = 1.0 / 60.0;
     #[derive(Default)]
     struct Kept {
-        kinds: [u32; 3],
+        kinds: [u32; 4],
         /// Falls while the fight was in slow motion, and others.
         falls: [u32; 2],
         down: [bool; 2],
@@ -341,7 +342,9 @@ fn print_moments() {
     let seeds = number("RP_BOUTS", 1.0) as u64;
     let bouts: Vec<(Style, Player, u64)> = style::ALL
         .into_iter()
-        .flat_map(|who| [(who, Player::Boxer), (who, Player::Presser)])
+        .flat_map(|who| {
+            [Player::Boxer, Player::Presser, Player::Kickboxer].map(|player| (who, player))
+        })
         .flat_map(|(who, player)| (0..seeds).map(move |seed| (who, player, 7 + seed)))
         .collect();
     let told: Vec<Kept> = std::thread::scope(|scope| {
@@ -390,10 +393,13 @@ fn print_moments() {
     let sum = |of: &dyn Fn(&Kept) -> u32| told.iter().map(|kept| f64::from(of(kept))).sum::<f64>();
     let minutes = sum(&|kept| kept.frames) / 3600.0;
     println!("in {minutes:.1} minutes of the player's time, each a minute:");
-    for (kind, name) in ["touches that hold", "hard hits", "knockouts"]
-        .iter()
-        .enumerate()
-    {
+    let names = [
+        "touches that hold",
+        "hard punches",
+        "knockouts",
+        "hard kicks",
+    ];
+    for (kind, name) in names.iter().enumerate() {
         println!("  {name}: {:.1}", sum(&|kept| kept.kinds[kind]) / minutes);
     }
     println!(

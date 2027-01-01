@@ -25,6 +25,8 @@ use crate::pads::{Pad, PadKind};
 pub enum Moment {
     /// The player's fighter threw a jab or a cross.
     Punch,
+    /// The player's fighter kicked.
+    Kick,
     /// The player's fighter took a step.
     Step,
     /// A second player took over the right fighter.
@@ -50,6 +52,7 @@ impl Moment {
     pub fn name(self) -> &'static str {
         match self {
             Moment::Punch => "punch",
+            Moment::Kick => "kick",
             Moment::Step => "step",
             Moment::SecondPlayer => "two-players",
             Moment::Restart => "restart",
@@ -180,9 +183,9 @@ pub fn show_pads(pads: &[(u8, PadKind, usize)], prompts: Option<PadKind>) {
 }
 
 /// Tells the page where the buttons are, in the page's pixels, by name:
-/// the left fighter's `jab1`, `cross1`, `in1`, and `out1`, then `pause`,
-/// `restart`, `sound`, `sandbox`, and `level`, and once a fight is over its
-/// card's `again` and `keep`.
+/// the left fighter's `jab1`, `cross1`, `kick1`, `in1`, and `out1`, then
+/// `pause`, `restart`, `sound`, `sandbox`, and `level`, and once a fight is
+/// over its card's `again` and `keep`.
 pub fn show_buttons(buttons: &[(Button, Rect)]) {
     let list: Vec<String> = buttons
         .iter()

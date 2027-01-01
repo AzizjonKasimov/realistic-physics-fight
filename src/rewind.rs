@@ -32,6 +32,14 @@ use crate::game::{LEFT, RIGHT};
 /// How many steps a copy is kept for: of 2,753 punches that landed on a head,
 /// none took more than 17.
 const LONGEST: u64 = 24;
+/// How long after its key the world is kept for a kick, in seconds. It lands
+/// 0.26 to 0.28 seconds after it, and is shown from 0.1 before that: kept as it
+/// set off, twice as many steps would have to be made again in one frame.
+const KICK_KEPT: f64 = 0.1;
+/// How many steps after its key a punch sets off at the most: the copy made at the
+/// key is the one to go back to then. The strongest fighters' quickest jabs touch
+/// four steps after they set off.
+const KEY_TO_PUNCH: u64 = 4;
 
 /// What the world was told in a step, to be told it again.
 #[derive(Clone, Debug, Default)]
@@ -44,8 +52,8 @@ pub struct Told {
     pub knocked_down: Option<usize>,
 }
 
-/// The world as a punch set off, after the fight's `step`th step, and what the
-/// sound remembered of it.
+/// The world as a punch set off, or as a kick was on its way, after the fight's
+/// `step`th step, and what the sound remembered of it.
 pub struct Kept {
     pub world: rp::World,
     pub foley: Foley,
@@ -55,8 +63,9 @@ pub struct Kept {
 /// The copies of the world to go back to, and what it was told since.
 #[derive(Default)]
 pub struct Rewind {
-    /// The world as each fighter's last punch set off, and how long that punch
-    /// had been on its way at the last step, while it was.
+    /// The world as each fighter's last punch was asked for, or set off, or as his
+    /// last kick was on its way; and how long that had been on its way at the last
+    /// step, while it was.
     kept: [Option<Box<Kept>>; 2],
     ages: [Option<f64>; 2],
     /// What the world was told in each step since the older copy, the oldest
@@ -71,29 +80,40 @@ pub struct Rewind {
 
 impl Rewind {
     /// Takes in the fight's `step`th step, in which the world was `told` that:
-    /// keeps a copy of the world if a punch set off in it and it is `worth`
-    /// one.
+    /// keeps a copy of the world if a punch was asked for or set off in it, or a
+    /// kick is far enough on its way, and it is `worth` one.
     pub fn watch(&mut self, world: &rp::World, foley: &Foley, step: u64, told: Told, worth: bool) {
+        let asked = [LEFT, RIGHT].map(|by| {
+            let punches = |made: rp::Move| matches!(made, rp::Move::Jab | rp::Move::Cross);
+            (told.moves.iter()).any(|&(who, made)| who == by && punches(made))
+        });
         self.told.push_back((step, told));
         for by in [LEFT, RIGHT] {
-            let punch = world.fighter_doing(by).and_then(|doing| doing.punch);
-            let age = punch.filter(|punch| punch.going_out).map(|punch| punch.age);
+            let doing = world.fighter_doing(by).unwrap_or_default();
+            let punch = doing.punch.filter(|punch| punch.going_out);
+            let kick = (doing.kick).filter(|kick| kick.going_out && kick.age >= KICK_KEPT);
+            let age = kick.map(|kick| kick.age).or(punch.map(|punch| punch.age));
             let set_off = match (self.ages[by], age) {
                 (None, Some(_)) => true,
                 (Some(was), Some(now)) => now < was,
                 _ => false,
             };
             self.ages[by] = age;
-            if set_off && worth {
+            let since_kept = (self.kept[by].as_ref()).map_or(u64::MAX, |kept| step - kept.step);
+            let begins = if set_off {
+                kick.is_some() || since_kept > KEY_TO_PUNCH
+            } else {
+                // (Not while one is still out: a masher's next key would lose the
+                // world it began in.)
+                asked[by] && age.is_none()
+            };
+            if begins && worth {
                 self.kept[by] = Some(Box::new(Kept {
                     world: world.clone(),
                     foley: foley.clone(),
                     step,
                 }));
-            } else if self.kept[by]
-                .as_ref()
-                .is_some_and(|kept| step - kept.step > LONGEST)
-            {
+            } else if since_kept != u64::MAX && since_kept > LONGEST {
                 self.kept[by] = None;
             }
         }
@@ -171,19 +191,25 @@ mod tests {
         heard: u32,
         on_the_touch: bool,
         out: bool,
+        kick: bool,
     }
 
-    /// Plays `seconds` of a fight on `materials` frame by frame, as the game's
-    /// loop does, and tells how each hard hit was shown, but for one still coming
-    /// in as the time is up. The game sees to it that every way back comes to the
-    /// same world (`Rewind::check`).
-    fn hard_hits(materials: rp::Materials, seed: u64, seconds: f64) -> (Vec<Shown>, u64) {
+    /// Plays `seconds` of a fight of `player`'s on `materials` frame by frame, as
+    /// the game's loop does, and tells how each hard hit was shown, but for one
+    /// still coming in as the time is up. The game sees to it that every way back
+    /// comes to the same world (`Rewind::check`).
+    fn hard_hits(
+        materials: rp::Materials,
+        player: Player,
+        seed: u64,
+        seconds: f64,
+    ) -> (Vec<Shown>, u64) {
         let rules = Rules::default();
         let game = Game::against(style::ALL[0], seed, Level::Hard, rules, materials);
         let mut hits: Vec<Shown> = Vec::new();
         let mut last = 0.0;
         let mut ends = 0;
-        watch_live(game, Player::Presser, seed, seconds, 1.0 / 60.0, |game| {
+        watch_live(game, player, seed, seconds, 1.0 / 60.0, |game| {
             let now = game.shown_at();
             if let Some(touch) = game.impact.touches() {
                 if now < last {
@@ -208,8 +234,10 @@ mod tests {
                     hit.on_the_touch &= touching(hit);
                 }
             }
-            if game.impact.showing() == Some(Kind::Out) {
-                hits.last_mut().expect("a knockout was cut to").out = true;
+            match game.impact.showing() {
+                Some(Kind::Out) => hits.last_mut().expect("a knockout was cut to").out = true,
+                Some(Kind::Kick) => hits.last_mut().expect("a kick was cut to").kick = true,
+                _ => {}
             }
             last = now;
             ends = rp::inspect::digest(&game.world);
@@ -221,26 +249,37 @@ mod tests {
         (hits, ends)
     }
 
-    /// Each hard hit is seen once, slowly, from before its fist touches: the
+    /// Each hard hit is seen once, slowly, from before its fist or foot touches: the
     /// screen had come to its touch at the most, not past the step it landed
     /// in, when the picture cut back to where the fist was on its way; it comes
     /// to the touch over a third of a second or more, stands still on it, and
-    /// the punch is heard then and only then. So is one that knocks a fighter
-    /// out.
+    /// the hit is heard then and only then. So is one that knocks a fighter out,
+    /// and a hard kick to the body.
     #[test]
     fn a_hard_hit_is_seen_and_heard_once_slowly() {
         let easy = rp::Materials {
-            knockout_turn: 21.0,
+            // Not under what makes a hit a hard one: no knockout of the game is.
+            knockout_turn: crate::impact::HARD + 1.0,
             knockout_more_seconds: 0.0,
             ..rp::Materials::default()
         };
-        let fights = [(rp::Materials::default(), 7), (easy, 7)];
+        let fights = [
+            (rp::Materials::default(), Player::Presser),
+            (easy, Player::Presser),
+            (rp::Materials::default(), Player::Kicker),
+        ];
         let shown = std::thread::scope(|scope| {
-            let played = fights
-                .map(|(materials, seed)| scope.spawn(move || hard_hits(materials, seed, 26.0).0));
+            let played = fights.map(|(materials, player)| {
+                scope.spawn(move || hard_hits(materials, player, 7, 26.0).0)
+            });
             played.map(|fight| fight.join().expect("a fight played through"))
         });
         assert!(!shown[0].is_empty(), "no hard hit in the first fight");
+        assert!(
+            shown[2].iter().any(|hit| hit.kick),
+            "no hard kick in the third: {:?}",
+            shown[2]
+        );
         assert!(
             shown[1].iter().any(|hit| hit.out),
             "nobody was knocked out in the second: {:?}",

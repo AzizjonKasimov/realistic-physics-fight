@@ -13,6 +13,13 @@
 //! the other's arm comes back, feints now and then, follows a fighter who
 //! steps back out of reach, and makes room when crowded.
 //!
+//! He kicks from where a kick lands, a little farther than a fist reaches, as
+//! often as his style has him, and never one kick right after another: in place
+//! of a punch or of a step in, as the other steps into it, and into a flurry,
+//! which it pushes away. A kick of the other's that has come and gone leaves him
+//! on one leg for a moment, which is the time to come in. Folded over a hard one
+//! himself, he throws nothing until he can stand straight again.
+//!
 //! Punching tires a fighter's arms (the engine's `fatigue.rs`), and it fights
 //! as a boxer does with that: it paces itself, waiting longer between its
 //! punches and countering less the more tired it is; against a fresh fighter
@@ -114,6 +121,8 @@ impl Level {
                 counter_gap: (1.6, 3.0),
                 outlast: 0.15,
                 press: 0.25,
+                kicks: 0.4,
+                kick_gap: (4.0, 7.0),
             },
             Level::Normal => Traits {
                 reaction: (0.20, 0.32),
@@ -127,6 +136,8 @@ impl Level {
                 counter_gap: (1.1, 2.0),
                 outlast: 0.45,
                 press: 0.5,
+                kicks: 0.75,
+                kick_gap: (2.5, 4.5),
             },
             Level::Hard => Traits {
                 reaction: (0.14, 0.22),
@@ -140,6 +151,8 @@ impl Level {
                 counter_gap: (0.8, 1.4),
                 outlast: 0.75,
                 press: 0.8,
+                kicks: 1.0,
+                kick_gap: (1.5, 3.0),
             },
         }
     }
@@ -178,6 +191,11 @@ struct Traits {
     /// How hard it goes after a tired fighter: how much shorter its waits
     /// between punches get, and how much likelier its counters.
     press: f64,
+    /// How much of the kicking in his style he does (`Style::kicks`), and how
+    /// long after a kick he kicks again at the soonest, the shortest and the
+    /// longest, in seconds.
+    kicks: f64,
+    kick_gap: (f64, f64),
 }
 
 /// Farther apart than this, in body heights between where their feet stand,
@@ -188,6 +206,40 @@ struct Traits {
 /// land from 0.59 and 0.56, not 0.63 and 0.62 (the engine's `print_reach`,
 /// 2026-12-24).
 pub const REACH: f64 = 0.56;
+/// From how near to how far apart a kick is worth a try, in body heights: in
+/// 100 random fights 53 to 81 of 100 kicks from there landed, and from farther
+/// out 42 and fewer (the engine's `print_kicks_in_fights`, 2027-01-01). Nearer,
+/// fists are quicker.
+pub const KICKS: (f64, f64) = (0.46, 0.70);
+/// How soon one who may kick from out of his fists' reach does, in seconds, on
+/// average, if he kicked whenever he could.
+const KICKS_SECONDS: f64 = 0.35;
+/// How much likelier he kicks at one who steps into it, or throws punch after
+/// punch at him, than in place of a punch of his own; and how soon after the
+/// other's step began, in seconds: as he arrives.
+const MEETS_WITH_KICK: f64 = 1.5;
+const MEETS_KICK_SECONDS: (f64, f64) = (0.05, 0.2);
+/// How much nearer one who sets off on a step in has come as a kick that meets him
+/// lands, in body heights: half a second later, for the step is seen late, the kick
+/// waits for him and lands 0.23 s after its key, and by then a step has carried him 0.21
+/// (the engine's `print_ai_walk`, 2027-01-01).
+const STEPS_INTO_KICK: f64 = 0.20;
+/// One who is kicked at again and again kicks back, whoever he is but for one who never
+/// kicks: after `KICKS_TO_LEARN` kicks as often as a style whose `kicks` is `KICKS_BACK`,
+/// and again the sooner, by `KICKS_SOONER` of the wait; he has forgotten a kick after
+/// `KICK_REMEMBERED` seconds. A player who only hammered the kick won 18 of 18 bouts before
+/// it, on every level (2027-01-01).
+const KICKS_TO_LEARN: f64 = 3.0;
+const KICKS_BACK: f64 = 0.9;
+const KICKS_SOONER: f64 = 0.6;
+const KICK_REMEMBERED: f64 = 8.0;
+/// How much a blow to his body must have hurt him, as a share of what the
+/// hardest does, for him to fold over it, and for how long he throws nothing
+/// then, in seconds, after one only just so hard and how much longer after the
+/// hardest (the engine's `winded.rs`).
+const FOLDED_BY: f64 = 0.15;
+const GETS_AWAY_SECONDS: f64 = 0.5;
+const FOLDED_SECONDS: (f64, f64) = (0.5, 1.4);
 /// Nearer than this it has little room, and makes room more often.
 pub const CLOSE: f64 = 0.44;
 /// Nearer than this the two stand chest to chest, and it backs out at once,
@@ -259,6 +311,9 @@ const PICK_PUNCH_SECONDS: (f64, f64) = (0.45, 0.55);
 /// How much longer it waits between its own punches for each whole share of
 /// its own arms' strength lost: tired by a fifth, twice as long.
 const PACING: f64 = 5.0;
+/// How far out of a kick's reach the other may stand for it to come in on him as
+/// his leg goes back, in body heights.
+const FOLLOWS_KICK: f64 = 0.10;
 
 impl Traits {
     /// These, as a fighter of `style` has them.
@@ -317,6 +372,32 @@ pub struct Itself {
     pub tiredness: f64,
     /// How many times a blow has hurt him: dazed him, or knocked him down.
     pub hurt: u32,
+    /// The last blow to his body that still hurts: how long ago it landed, in
+    /// seconds, and how much it hurt, as a share of what the hardest does.
+    pub winded: Option<(f64, f64)>,
+}
+
+impl Itself {
+    /// Whether he is folded over his belly now.
+    fn folded(&self) -> bool {
+        self.winded.is_some_and(folds_over)
+    }
+}
+
+/// Whether a kick thrown now at the other fighter as `seen` lands: he stands from where
+/// one does, or will, if he is stepping in.
+fn kick_lands(seen: Sight) -> bool {
+    let coming = match seen.them.step {
+        Some(step) if step.forward => STEPS_INTO_KICK * (1.0 - step.progress),
+        _ => 0.0,
+    };
+    (KICKS.0..=KICKS.1).contains(&(seen.apart - coming)) && !seen.low
+}
+
+/// Whether a fighter struck on the body `since` seconds ago, by a blow that `hurts`
+/// as much as so large a share of the hardest, still stands folded over it.
+pub fn folds_over((since, hurts): (f64, f64)) -> bool {
+    hurts >= FOLDED_BY && since < FOLDED_SECONDS.0 + FOLDED_SECONDS.1 * hurts
 }
 
 /// Something it has decided to do.
@@ -379,6 +460,8 @@ pub struct Opponent {
     /// How much the other fighter has punched lately, a punch counting one
     /// and fading.
     pressure: f64,
+    /// How many of the other fighter's kicks he remembers.
+    kicked_at: f64,
     /// Seconds since the fight began, and when it saw each of the other
     /// fighter's last punches set off, within `FLURRY_SECONDS`.
     clock: f64,
@@ -386,8 +469,9 @@ pub struct Opponent {
     /// It is letting a fresh fighter punch itself out: it stays out of its
     /// reach while the flurry lasts.
     outlasting: bool,
-    /// When it may counter again, on `clock`.
+    /// When it may counter again, and when he may kick again, on `clock`.
     next_counter: f64,
+    next_kick: f64,
 }
 
 impl Opponent {
@@ -415,10 +499,12 @@ impl Opponent {
             attack_in: 0.0,
             idle_in: 0.0,
             pressure: 0.0,
+            kicked_at: 0.0,
             clock: 0.0,
             punches_seen: VecDeque::new(),
             outlasting: false,
             next_counter: 0.0,
+            next_kick: 0.0,
         };
         opponent.late = opponent.draw_late();
         opponent.attack_in = opponent.between(opponent.traits.attack_gap);
@@ -467,6 +553,7 @@ impl Opponent {
         self.steps += 1;
         self.feel(dt, me);
         self.pressure = (self.pressure - dt / PRESSURE_SECONDS).max(0.0);
+        self.kicked_at *= (-dt / KICK_REMEMBERED).exp();
         self.clock += dt;
         while self
             .punches_seen
@@ -548,10 +635,9 @@ impl Opponent {
     /// Whether an attack of his under way goes on although he is hit or
     /// punched at.
     fn shrugs_it_off(&mut self) -> bool {
-        let attacking = self
-            .plan
-            .iter()
-            .any(|decided| matches!(decided.planned, Planned::Act(Act::Jab | Act::Cross)));
+        let attacking = self.plan.iter().any(
+            |decided| matches!(decided.planned, Planned::Act(act) if Act::STRIKES.contains(&act)),
+        );
         attacking && self.style.stubborn > 0.0 && self.chance(self.style.stubborn)
     }
 
@@ -575,6 +661,11 @@ impl Opponent {
                         .is_none_or(|was| was.forward != forward || step.progress < was.progress)
             })
         };
+        let going_out = |sight: Sight| sight.them.kick.is_some_and(|kick| kick.going_out);
+        let their_kick_came = going_out(then) && !going_out(now);
+        if going_out(now) && !going_out(then) {
+            self.kicked_at += 1.0;
+        }
         let in_reach = now.apart <= REACH;
         if their_punch {
             self.pressure += 1.0;
@@ -597,8 +688,12 @@ impl Opponent {
             // Nothing stops him now.
         } else if now.hit && self.notices() {
             self.hit_me(me, storm);
+        } else if their_kick_came && self.notices() {
+            self.answer_kick(now, me);
         } else if their_punch && in_reach && self.notices() {
-            if storm && self.chance(self.traits.outlast) {
+            if self.flurrying() && self.kicks(now, MEETS_WITH_KICK) {
+                self.kick_in(0.0);
+            } else if storm && self.chance(self.traits.outlast) {
                 self.outlast(me);
             } else if !storm && self.counter(now, me) {
                 // Too late for this punch: it punches back while that arm is
@@ -618,7 +713,7 @@ impl Opponent {
             self.counter(now, me);
         }
         if step_began(true) && self.notices() && self.chance(self.traits.read_step) {
-            self.read_step_in(me);
+            self.read_step_in(now, me);
         }
         if step_began(false) && self.notices() {
             // It follows a fighter who steps back out of its reach.
@@ -649,8 +744,13 @@ impl Opponent {
     }
 
     /// The other fighter steps in: it holds off, a longer or a shorter while,
-    /// makes room, or meets it with a jab.
-    fn read_step_in(&mut self, me: Itself) {
+    /// makes room, or meets it with a jab, or a kick.
+    fn read_step_in(&mut self, now: Sight, me: Itself) {
+        if self.kicks(now, MEETS_WITH_KICK) {
+            let wait = self.between(MEETS_KICK_SECONDS);
+            self.kick_in(wait);
+            return;
+        }
         // Less likely to hold off or give ground the less he does so at all.
         let share = |weight: f64, by: f64| (weight * by).round() as u32;
         let (holds, yields) = (self.style.holds_off, self.style.yields);
@@ -704,6 +804,58 @@ impl Opponent {
         self.decide(wait, Planned::Act(punch));
         self.next_counter = self.clock + self.between(self.traits.counter_gap);
         true
+    }
+
+    /// How far he has learnt to kick back at one who kicks and kicks, from 0 to 1.
+    fn learnt(&self) -> f64 {
+        (self.kicked_at / KICKS_TO_LEARN).min(1.0)
+    }
+
+    /// Whether he kicks now that he has the chance to, `times` as likely as in
+    /// place of a punch of his own: from where a kick lands, and only once his
+    /// last is long enough ago.
+    fn kicks(&mut self, seen: Sight, times: f64) -> bool {
+        let style = match self.style.kicks {
+            never if never <= 0.0 => 0.0,
+            own => own.max(self.learnt() * KICKS_BACK),
+        };
+        let chance = style * self.traits.kicks * times;
+        // (One who never kicks draws nothing for it.)
+        chance > 0.0
+            && kick_lands(seen)
+            && self.clock >= self.next_kick
+            && self.chance(chance.min(0.95))
+    }
+
+    /// Decides to kick in `wait` seconds, whatever he had decided before.
+    fn kick_in(&mut self, wait: f64) {
+        self.forget_plan();
+        self.decide(wait, Planned::Act(Act::Kick));
+        let gap = self.between(self.traits.kick_gap) * (1.0 - KICKS_SOONER * self.learnt());
+        self.next_kick = self.clock + wait + gap;
+    }
+
+    /// A kick of the other fighter's has come and gone, and he stands on one
+    /// leg still: it kicks back, punches, or steps in with a punch where it is out
+    /// of its reach, at its level's chance to counter.
+    fn answer_kick(&mut self, now: Sight, me: Itself) {
+        if self.kicks(now, MEETS_WITH_KICK) {
+            self.kick_in(0.0);
+            return;
+        }
+        if now.apart <= REACH {
+            self.counter(now, me);
+            return;
+        }
+        let near = now.apart <= KICKS.1 + FOLLOWS_KICK;
+        if near && self.clock >= self.next_counter && self.chance(self.traits.counter) {
+            self.forget_plan();
+            self.decide(0.0, Planned::Act(Act::StepIn));
+            let wait = self.between(PICK_PUNCH_SECONDS);
+            let punch = self.pick_punch();
+            self.decide(wait, Planned::Act(punch));
+            self.next_counter = self.clock + self.between(self.traits.counter_gap);
+        }
     }
 
     /// Whether the other fighter is throwing punch after punch: a flurry.
@@ -773,6 +925,12 @@ impl Opponent {
             self.plan.clear();
             return None;
         }
+        if me.folded() {
+            // He can do nothing but get away.
+            self.forget_plan();
+            let gets_away = me.room_behind && me.doing.step.is_none();
+            return (gets_away && self.chance(dt / GETS_AWAY_SECONDS)).then_some(Act::StepOut);
+        }
         self.holding_off = (self.holding_off - dt).max(0.0);
         for decided in &mut self.plan {
             if decided.wait > 0.0 {
@@ -792,7 +950,10 @@ impl Opponent {
                 }
                 Planned::Act(act) => {
                     self.holding_off = 0.0;
-                    if free_to(act, me.doing) {
+                    if act == Act::Kick && !kick_lands(self.last) {
+                        // The other has gone, or come too near, meanwhile.
+                        self.plan.remove(due);
+                    } else if free_to(act, me.doing) {
                         self.plan.remove(due);
                         made = Some(act);
                     }
@@ -820,7 +981,7 @@ impl Opponent {
         if self.taken == 0 {
             return None;
         }
-        if me.doing.step.is_some() || me.doing.punch.is_some() {
+        if me.doing.step.is_some() || me.doing.punch.is_some() || me.doing.kick.is_some() {
             return None;
         }
         if seen.low && (seen.apart <= REACH || self.lurks().is_some()) {
@@ -830,6 +991,10 @@ impl Opponent {
             return (over && self.chance(dt / CROWDED_SECONDS)).then_some(Act::StepOut);
         }
         if seen.apart > REACH {
+            if self.kicks(seen, dt / KICKS_SECONDS) {
+                self.kick_in(0.0);
+                return None;
+            }
             // Out of a flurry's reach, it waits for the flurry to end, or,
             // once the fighter throwing it has tired, steps in now and then
             // to pick its punches, at its level's `press`.
@@ -892,6 +1057,10 @@ impl Opponent {
             return None;
         }
         self.attack_in = self.between(self.traits.attack_gap) * self.pace(me, seen);
+        if self.kicks(seen, 1.0) {
+            self.kick_in(0.0);
+            return None;
+        }
         let feint = self.chance(FEINT_SHARE);
         if feint && seen.apart > FEINT_REACH {
             // Nearer first, the feint after the step.
@@ -990,12 +1159,14 @@ impl Opponent {
     }
 }
 
-/// Whether a fighter doing `doing` can make `act` now: no punch while its
-/// own is still out, and no step during another.
+/// Whether a fighter doing `doing` can make `act` now: no punch or kick while
+/// one of its own is still out, and no step during another, or on one leg.
 fn free_to(act: Act, doing: rp::Doing) -> bool {
+    let strikes = doing.punch.is_some() || doing.kick.is_some();
     match act {
-        Act::Jab | Act::Cross => doing.punch.is_none(),
-        Act::StepIn | Act::StepOut => doing.step.is_none(),
+        Act::Jab | Act::Cross => !strikes,
+        Act::Kick => !strikes && doing.step.is_none(),
+        Act::StepIn | Act::StepOut => doing.step.is_none() && doing.kick.is_none(),
     }
 }
 
@@ -1030,21 +1201,52 @@ mod tests {
         }
     }
 
+    /// The other fighter's kick, `age` seconds after its key.
+    fn kicking(apart: f64, age: f64) -> Sight {
+        Sight {
+            apart,
+            them: rp::Doing {
+                kick: Some(rp::Kicking {
+                    age,
+                    going_out: age < 0.25,
+                    landed: false,
+                    pushed: 0.0,
+                    hit: 0.0,
+                    low: 0.0,
+                }),
+                ..rp::Doing::default()
+            },
+            ..Sight::default()
+        }
+    }
+
     /// Everything an opponent of `level` with `seed` does over the sights
     /// `sights`, a step each, its own fighter standing free with room
     /// behind it.
     fn watch(level: Level, seed: u64, sights: &[Sight]) -> Vec<Option<Act>> {
-        let mut opponent = Opponent::new(level, style::PLAIN, seed);
-        let me = Itself {
-            doing: rp::Doing::default(),
-            room_behind: true,
-            tiredness: 0.0,
-            hurt: 0,
-        };
-        sights
-            .iter()
-            .map(|&sight| opponent.tick(DT, sight, me))
-            .collect()
+        watch_him(level, style::PLAIN, seed, sights, |_| None)
+    }
+
+    /// The same of one who fights as `who` does, `winded` saying on which steps
+    /// a blow to his body hurts him, and how.
+    fn watch_him(
+        level: Level,
+        who: Style,
+        seed: u64,
+        sights: &[Sight],
+        winded: impl Fn(usize) -> Option<(f64, f64)>,
+    ) -> Vec<Option<Act>> {
+        let mut opponent = Opponent::new(level, who, seed);
+        let mut did = Vec::new();
+        for (step, &sight) in sights.iter().enumerate() {
+            let me = Itself {
+                room_behind: true,
+                winded: winded(step),
+                ..Itself::default()
+            };
+            did.push(opponent.tick(DT, sight, me));
+        }
+        did
     }
 
     fn acts(made: &[Option<Act>]) -> Vec<Act> {
@@ -1110,6 +1312,164 @@ mod tests {
             "it stepped out {waits} times from arms that tire and {leaves} from arms that do \
              not, which it threw {punches} punches at in 48 seconds"
         );
+    }
+
+    /// How many times each opponent of `level` kicks in a minute of `sights`, over
+    /// eight seeds, in the order of `style::ALL`.
+    fn kicks_a_minute(level: Level, sights: &[Sight]) -> Vec<f64> {
+        let minutes = 8.0 * sights.len() as f64 * DT / 60.0;
+        let his = |who: Style| {
+            (1..=8)
+                .map(|seed| {
+                    let did = acts(&watch_him(level, who, seed, sights, |_| None));
+                    did.iter().filter(|&&act| act == Act::Kick).count() as f64
+                })
+                .sum::<f64>()
+        };
+        style::ALL.map(|who| his(who) / minutes).to_vec()
+    }
+
+    /// Every opponent the game draws kicks, from where a kick lands and from
+    /// nowhere else: not at one too near for it, nor at one who stands out of
+    /// its reach, nor at a head by the floor. He kicks more the harder his level,
+    /// and never one kick right after another. The plain one never does.
+    #[test]
+    fn they_kick_from_where_a_kick_lands() {
+        let second = |apart: f64| vec![standing(apart); 60 * 60];
+        let (easy, normal, hard) = (
+            kicks_a_minute(Level::Easy, &second(0.52)),
+            kicks_a_minute(Level::Normal, &second(0.52)),
+            kicks_a_minute(Level::Hard, &second(0.52)),
+        );
+        println!("kicks a minute: easy {easy:.1?}, normal {normal:.1?}, hard {hard:.1?}");
+        for who in 0..style::ALL.len() {
+            let name = style::ALL[who].name;
+            assert!(hard[who] > 0.0, "{name} never kicks");
+            assert!(hard[who] < 20.0, "{name} kicks {:.0} a minute", hard[who]);
+        }
+        let sum = |kicks: &[f64]| kicks.iter().sum::<f64>();
+        assert!(sum(&easy) < sum(&normal) && sum(&normal) < sum(&hard));
+        let low = vec![
+            Sight {
+                low: true,
+                ..standing(0.60)
+            };
+            60 * 60
+        ];
+        for sights in [second(0.40), second(0.78), low] {
+            let kicks = kicks_a_minute(Level::Hard, &sights);
+            assert_eq!(sum(&kicks), 0.0, "{kicks:?} from {:.2}", sights[0].apart);
+        }
+        let plain = acts(&watch(Level::Hard, 5, &second(0.52)));
+        assert!(!plain.contains(&Act::Kick), "the plain one kicked");
+    }
+
+    /// He meets one who steps in with a kick that lands as he arrives: those who like to
+    /// kick, now and then, from where the step brings him into its reach, and never from so
+    /// far that he is still out of it.
+    #[test]
+    fn a_kick_meets_a_step_in() {
+        let steps = |from: f64| -> Vec<Sight> {
+            let step = |at: usize| {
+                let progress = at as f64 / 48.0;
+                Sight {
+                    them: rp::Doing {
+                        step: Some(rp::Stepping {
+                            forward: true,
+                            progress,
+                        }),
+                        ..rp::Doing::default()
+                    },
+                    ..standing(from - 0.25 * progress)
+                }
+            };
+            let once = (0..48).map(step).chain(vec![standing(1.2); 132]);
+            (0..20).flat_map(|_| once.clone()).collect()
+        };
+        let near: f64 = kicks_a_minute(Level::Hard, &steps(0.78)).iter().sum();
+        let far: f64 = kicks_a_minute(Level::Hard, &steps(1.1)).iter().sum();
+        println!("kicks a minute of all who are drawn: {near:.1} from 0.78, {far:.1} from 1.1");
+        assert!(
+            near > 20.0,
+            "{near:.1} kicks a minute meet a step in from 0.78"
+        );
+        assert_eq!(
+            far, 0.0,
+            "{far:.1} kicks a minute meet one from 1.1, out of reach"
+        );
+    }
+
+    /// Kicked at again and again, he kicks back at least twice as often as at one who only
+    /// stands there, whoever he is, and the plain one still never does. He forgets it: half a
+    /// minute after the last kick he kicks as before.
+    #[test]
+    fn kicked_at_again_and_again_he_kicks_back() {
+        let kicks: Vec<Sight> = (0..60 * 60)
+            .map(|step| step % 72)
+            .map(|at| match at {
+                0..36 => kicking(0.60, at as f64 * DT),
+                _ => standing(0.60),
+            })
+            .collect();
+        let stands = vec![standing(0.60); 60 * 60];
+        for level in [Level::Easy, Level::Normal, Level::Hard] {
+            let sum = |sights: &[Sight]| kicks_a_minute(level, sights).iter().sum::<f64>();
+            let (at_him, at_rest) = (sum(&kicks), sum(&stands));
+            assert!(
+                at_him > 2.0 * at_rest,
+                "{level:?}: {at_him:.0} kicks a minute of all of them at one who kicks and \
+                 {at_rest:.0} at one who stands"
+            );
+        }
+        let plain = watch_him(Level::Hard, style::PLAIN, 1, &kicks, |_| None);
+        assert!(!acts(&plain).contains(&Act::Kick), "the plain one kicks");
+        let after: Vec<Sight> = [&kicks[..], &vec![standing(0.60); 90 * 60][..]].concat();
+        let late = |sights: &[Sight], from: usize| {
+            let did = |who, seed| watch_him(Level::Hard, who, seed, sights, |_| None);
+            (style::ALL.iter())
+                .flat_map(|&who| (1..=8).map(move |seed| (who, seed)))
+                .map(|(who, seed)| {
+                    let did = did(who, seed);
+                    did[from..]
+                        .iter()
+                        .filter(|&&act| act == Some(Act::Kick))
+                        .count()
+                })
+                .sum::<usize>() as f64
+        };
+        let (then, before) = (late(&after, 90 * 60), late(&stands, 0));
+        assert!(
+            (0.8..1.25).contains(&(then / before)),
+            "{then} kicks in the minute half a minute after the last kick, {before} before any"
+        );
+    }
+
+    /// Folded over a hard kick to his body he throws nothing until he can stand
+    /// straight again, and gets away; one that he hardly feels changes nothing.
+    #[test]
+    fn folded_over_his_belly_he_only_gets_away() {
+        let sights = vec![standing(0.52); 240];
+        let at = 120;
+        let blow =
+            |hurts: f64| move |step: usize| (step >= at).then(|| ((step - at) as f64 * DT, hurts));
+        for who in style::ALL {
+            let mut got_away = 0;
+            for seed in 1..=20 {
+                let hurt = watch_him(Level::Hard, who, seed, &sights, blow(0.8));
+                let folded = at..at + 95;
+                let did = acts(&hurt[folded]);
+                assert!(
+                    did.iter().all(|&act| act == Act::StepOut),
+                    "{} {seed}: folded over he did {did:?}",
+                    who.name
+                );
+                got_away += usize::from(!did.is_empty());
+                let calm = watch_him(Level::Hard, who, seed, &sights, |_| None);
+                let felt = watch_him(Level::Hard, who, seed, &sights, blow(0.05));
+                assert_eq!(calm, felt, "{} {seed}", who.name);
+            }
+            assert!(got_away > 10, "{} got away {got_away} of 20", who.name);
+        }
     }
 
     /// The dummy only stands there: whatever the other fighter does, near or

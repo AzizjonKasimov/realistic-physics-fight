@@ -25,12 +25,12 @@
   // into the standard layout's buttons the game reads (src/pads.rs,
   // standard): a step in goes toward the other fighter, which is right for
   // the left fighter and left for the right one; jab and cross are the left
-  // face button and the top one.
-  const STANDARD = { left: 2, top: 3, padLeft: 14, padRight: 15 };
+  // face button and the top one, and a kick the button over the right trigger.
+  const STANDARD = { left: 2, top: 3, r1: 5, padLeft: 14, padRight: 15 };
   function standardButtons(side, held) {
     const toward = side === 0 ? STANDARD.padRight : STANDARD.padLeft;
     const away = side === 0 ? STANDARD.padLeft : STANDARD.padRight;
-    const buttons = [toward, away, STANDARD.left, STANDARD.top];
+    const buttons = [toward, away, STANDARD.left, STANDARD.top, STANDARD.r1];
     let bits = 0;
     buttons.forEach(function (button, index) {
       if (held & (1 << index)) {
@@ -217,7 +217,7 @@
         event("phone-joined");
         tell();
       } else if (message.t === "s" && side >= 0 && players[side] && players[side].conn === conn) {
-        players[side].held = (Number(message.b) | 0) & 15;
+        players[side].held = (Number(message.b) | 0) & 31;
         players[side].heard = performance.now();
       }
     });

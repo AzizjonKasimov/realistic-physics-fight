@@ -2,18 +2,20 @@
 //! other, the left one driven by its player's moves, and the right by a second
 //! player's, or by the computer opponent while nobody plays it
 //! (`opponent.rs`). The moves are the engine's, made by the AI that moves the
-//! fighters (its `ai_fighters.rs`): a jab, a cross, a step in, and a step
-//! back. A punch goes past the other fighter's hands and lands on its head or
-//! its body. Blows hurt the fighters as they hurt bodies in the sandbox, and a
-//! blow that turns the head hard enough knocks a fighter out (the engine's
+//! fighters (its `ai_fighters.rs`): a jab, a cross, a push kick, a step in, and
+//! a step back. A punch goes past the other fighter's hands and lands on its
+//! head or its body, and a kick lands on its body from farther than a fist
+//! reaches. Blows hurt the fighters as they hurt bodies in the sandbox. A blow
+//! that turns the head hard enough knocks a fighter out (the engine's
 //! `knockout.rs`): it goes down, lies limp for longer the harder the blow, and
 //! gets up on its own, as a fighter that falls does (the engine's `rise.rs`).
-//! The fight is a bout of rounds (`bout.rs`), which nothing but its last bell
-//! ends: over a fighter who is down, out cold or on his way up, the other may
-//! go on punching, a player as well as the computer opponent, and whoever has
-//! landed more clean punches by then wins. Between rounds both fighters go
-//! back to their corners. Once it is over the players may keep fighting, or
-//! start afresh, by hand.
+//! A hard kick to the body folds him over it, and the hardest take his legs
+//! (its `winded.rs`). The fight is a bout of rounds (`bout.rs`), which nothing
+//! but its last bell ends: over a fighter who is down, out cold or on his way
+//! up, the other may go on hitting him, a player as well as the computer
+//! opponent, and whoever has landed more clean hits by then wins. Between
+//! rounds both fighters go back to their corners. Once it is over the players
+//! may keep fighting, or start afresh, by hand.
 //!
 //! Kept going, a fight is free (`Game::keep_fighting`): no rounds, no winner,
 //! and arms that never tire, for the fun of it (the user's idea, 2026-12-22).
@@ -30,7 +32,7 @@ use crate::arena::Arena;
 use crate::bout::{self, Bell, Bout, Outcome, Rules};
 use crate::camera::Camera;
 use crate::controls::Act;
-use crate::impact::{Hit, Impact, Kind, FROM_BEFORE};
+use crate::impact::{Hit, Impact, Kind, Place, FROM_BEFORE};
 use crate::opponent::{Itself, Level, Opponent, Sight, LAST_PUSH_SECONDS, LOW_HEAD};
 use crate::pacing::Pacing;
 use crate::page::{self, Moment};
@@ -71,7 +73,7 @@ const MOST_WAITING: usize = 240;
 /// Something a fighter's player feels through a controller that rumbles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Feel {
-    /// The fighter's punch landed clean, on the head or the body.
+    /// The fighter's punch or kick landed clean, on the head or the body.
     Landed(usize),
     /// The fighter was hit clean.
     Hit(usize),
@@ -160,7 +162,7 @@ pub struct Game {
     pub muted: bool,
     /// The moves each fighter's player pressed since the last step, in
     /// [`Act::ALL`]'s order.
-    acts: [[bool; 4]; 2],
+    acts: [[bool; Act::COUNT]; 2],
     /// The step each fighter's player holds, on its key, its button, or a
     /// controller, which it keeps taking, a step at a time, while it is held.
     walking: [Option<Act>; 2],
@@ -171,6 +173,8 @@ pub struct Game {
     /// The names typed on the phones that play the fighters, for their
     /// tags; none for a fighter no phone plays.
     names: [Option<String>; 2],
+    /// Which blows count as landed, and on what (`bout::Judge`).
+    pub judge: bout::Judge,
     /// What the next fight's opponent's decisions follow from.
     seed: u64,
     /// What the order the opponents come in follows from, and how many fights
@@ -186,6 +190,12 @@ pub struct Game {
     corners: [f64; 2],
     /// The settings the world was built on, for the next fight.
     materials: rp::Materials,
+}
+
+/// Whether the one it landed on feels `blow`: a punch on his head or body, and every kick,
+/// wherever its foot touched first.
+fn felt(blow: &rp::LandedPunch) -> bool {
+    bout::clean(blow.struck) || blow.kind == rp::PunchKind::Kick
 }
 
 impl Game {
@@ -250,11 +260,12 @@ impl Game {
             sensed: VecDeque::new(),
             running: true,
             muted: false,
-            acts: [[false; 4]; 2],
+            acts: [[false; Act::COUNT]; 2],
             walking: [None; 2],
             opponent: Opponent::new(level, who, seed),
             second_player: None,
             names: [None, None],
+            judge: bout::Judge::default(),
             seed,
             drawn: None,
             elapsed: 0.0,
@@ -345,6 +356,7 @@ impl Game {
         if fighter == LEFT {
             page::tell(match act {
                 Act::Jab | Act::Cross => Moment::Punch,
+                Act::Kick => Moment::Kick,
                 Act::StepIn | Act::StepOut => Moment::Step,
             });
         }
@@ -561,13 +573,36 @@ impl Game {
         })
     }
 
-    /// The place the camera pushes in on for a hit on `fighter`'s head: the
-    /// head, and a little toward the one who struck it, so that both show.
-    fn struck_place(&self, fighter: usize) -> Option<rp::Vec2> {
-        let (struck, other) = (self.head(fighter)?, self.head(1 - fighter)?);
+    /// The place the camera pushes in on for a hit on `fighter`: his head, and
+    /// a little toward the one who struck it, so that both show; or for a kick
+    /// at his body the middle of his trunk, and toward the other's hips, from
+    /// where the leg comes.
+    fn struck_place(&self, fighter: usize, place: Place) -> Option<rp::Vec2> {
+        let (struck, other, across, up) = match place {
+            Place::Head => (self.head(fighter)?, self.head(1 - fighter)?, 0.35, 0.2),
+            Place::Body => {
+                let (head, hips) = (self.head(fighter)?, self.hips(fighter)?);
+                let trunk = rp::Vec2 {
+                    x: 0.5 * (head.x + hips.x),
+                    y: 0.5 * (head.y + hips.y),
+                };
+                (trunk, self.hips(1 - fighter)?, 0.35, 0.0)
+            }
+        };
         Some(rp::Vec2 {
-            x: struck.x + 0.35 * (other.x - struck.x),
-            y: struck.y + 0.2 * (other.y - struck.y),
+            x: struck.x + across * (other.x - struck.x),
+            y: struck.y + up * (other.y - struck.y),
+        })
+    }
+
+    /// The middle of `fighter`'s pelvis in the world.
+    fn hips(&self, fighter: usize) -> Option<rp::Vec2> {
+        let pelvis = self.world.bones().iter().find(|bone| {
+            bone.part == rp::BonePart::Pelvis && bone.body as usize == fighter && !bone.splinter
+        })?;
+        Some(rp::Vec2 {
+            x: 0.5 * (pelvis.a.x + pelvis.b.x),
+            y: 0.5 * (pelvis.a.y + pelvis.b.y),
         })
     }
 
@@ -590,7 +625,7 @@ impl Game {
                 .world
                 .landed_punches()
                 .iter()
-                .any(|punch| punch.on == RIGHT && bout::clean(punch.struck)),
+                .any(|punch| punch.on == RIGHT && felt(punch)),
             their_tiredness: self.tiredness(LEFT),
             tireless: self.bout.free(),
             losing_late: self.losing_late(),
@@ -628,7 +663,7 @@ impl Game {
     /// `fighter` goes to `place` across the world, a step at a time, and
     /// stands there; its player's moves do not count.
     fn walk_to(&mut self, fighter: usize, place: f64) {
-        self.acts[fighter] = [false; 4];
+        self.acts[fighter] = [false; Act::COUNT];
         let (Some(stands), Some(doing)) = (
             self.world.fighter_stands(fighter),
             self.world.fighter_doing(fighter),
@@ -671,6 +706,7 @@ impl Game {
                 room_behind: self.room_behind(RIGHT),
                 tiredness: self.tiredness(RIGHT),
                 hurt: self.world.rocked(RIGHT).0 + self.bout.knockdowns()[RIGHT],
+                winded: self.world.winded(RIGHT),
             };
             if let Some(act) = self.opponent.tick(dt, self.sight(), me) {
                 self.acts[RIGHT][act.index()] = true;
@@ -690,21 +726,23 @@ impl Game {
             } else {
                 None
             };
-            let punch = if pressed(Act::Jab) {
+            let strike = if pressed(Act::Jab) {
                 Some(rp::Move::Jab)
             } else if pressed(Act::Cross) {
                 Some(rp::Move::Cross)
+            } else if pressed(Act::Kick) {
+                Some(rp::Move::Kick)
             } else {
                 None
             };
             moves.extend(
-                [step, punch]
+                [step, strike]
                     .into_iter()
                     .flatten()
                     .map(|made| (fighter, made)),
             );
         }
-        // Each fighter is told at most a step and a punch.
+        // Each fighter is told at most a step and a strike.
         debug_assert!(moves.len() <= rp::MOVES_A_STEP);
         self.step_world(&moves);
         moves
@@ -745,7 +783,8 @@ impl Game {
         if [LEFT, RIGHT].iter().any(|&f| self.world.knocked_out(f)) {
             page::tell(Moment::Knockout);
         }
-        let bell = self.bout.tick(dt, self.world.landed_punches(), down);
+        self.judge.watch(&self.world);
+        let bell = self.bout.tick(dt, self.judge.landed(), down);
         match bell {
             // The opponent starts afresh.
             Some(Bell::RoundBegins(_)) => self.opponent.new_round(),
@@ -794,7 +833,7 @@ impl Game {
     fn sense(&mut self, knocked_down: Option<usize>) {
         let (mut touched, mut feels) = (None, Vec::new());
         for punch in self.world.landed_punches() {
-            if bout::clean(punch.struck) {
+            if felt(punch) {
                 feels.extend([Feel::Landed(punch.by), Feel::Hit(punch.on)]);
                 let at = self.stepped as f64 - 1.0 + punch.at;
                 touched = Some(touched.map_or(at, |first: f64| first.min(at)));
@@ -889,9 +928,9 @@ impl Game {
             self.camera.follow(&self.world, of_the_fight);
         }
         let cut = self.camera.push <= 0.0;
-        let (push, on) = self.impact.push();
+        let (push, on, place) = self.impact.push();
         self.camera.push = push;
-        if let Some(place) = self.struck_place(on) {
+        if let Some(place) = self.struck_place(on, place) {
             let follows = if cut {
                 1.0
             } else {
@@ -1001,6 +1040,37 @@ mod tests {
             "four crosses bruised nothing"
         );
         assert!(!game.world.fighter_fallen(LEFT), "the player fell");
+    }
+
+    /// A kick to the body that hurts him counts, whatever its foot touched first, and one
+    /// that does not hurt him does not: kicked from six moments by a player who has walked
+    /// in, he is hurt at least four times.
+    #[test]
+    fn a_kick_counts_if_it_hurts() {
+        let kicked = |wait: usize| {
+            let mut game = between_two(Rules::default(), rp::Materials::default());
+            walk_in(&mut game);
+            steps(&mut game, 7 * wait);
+            game.press(LEFT, Act::Kick);
+            steps(&mut game, 45);
+            (game.world.winded(RIGHT).is_some(), game.bout.clean()[LEFT])
+        };
+        let kicks: Vec<(bool, u32)> = std::thread::scope(|scope| {
+            let played = [0, 1, 2, 3, 4, 5].map(|wait| scope.spawn(move || kicked(wait)));
+            (played.into_iter())
+                .map(|kick| kick.join().expect("a kick was played"))
+                .collect()
+        });
+        assert!(
+            kicks
+                .iter()
+                .all(|&(hurt, counted)| counted == u32::from(hurt)),
+            "hurt, and counted: {kicks:?}"
+        );
+        assert!(
+            kicks.iter().filter(|kick| kick.0).count() >= 4,
+            "hurt, and counted: {kicks:?}"
+        );
     }
 
     /// A player who walks in and throws crosses wins a short bout on clean
@@ -1229,17 +1299,20 @@ mod tests {
             last_age = age;
             seen.landed += game.world.landed_punches().len() as u32;
         }
-        assert!(
-            (game.stands(LEFT) - stood).abs() < STEP,
-            "the player went from {stood:.2} to {:.2} by itself",
-            game.stands(LEFT)
-        );
         // A step more was made since the knockout.
         let passed = f64::from(waited + 1) / 60.0;
         let clock = left - game.bout.seconds_left().unwrap();
         assert!(
             game.outcome().is_none() && (clock - passed).abs() < 0.05,
             "{clock:.2} s passed on the clock in {passed:.2}"
+        );
+        // Each punch leans him in, and hammering them keeps him there: a second after the
+        // last he is back where he stood, for nothing else moved him.
+        steps(&mut game, 60);
+        assert!(
+            (game.stands(LEFT) - stood).abs() < STEP,
+            "the player went from {stood:.2} to {:.2} by itself",
+            game.stands(LEFT)
         );
         seen
     }

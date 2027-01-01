@@ -7,11 +7,13 @@
 //! jabs with the front hand and the right trigger (R2, RT) crosses with the
 //! back hand, as the left face button (square, X) and the top one (triangle,
 //! Y) do too (the user's choice, 2026-11-17, after playing: the triggers are
-//! the two fists). The start button (OPTIONS, MENU) pauses. Once a fight is
-//! over the bottom face button (cross, A) fights again and the right one
-//! (circle, B) keeps fighting. The select button (CREATE, VIEW) moves the
-//! controller to the other fighter. The first controller plays the left
-//! fighter and a second the right; the keyboard keeps both of its halves.
+//! the two fists). The button over either trigger (R1 or L1, RB or LB) kicks.
+//! The start button (OPTIONS, MENU) pauses. Once a fight is over the bottom
+//! face button (cross, A) fights again and the right one (circle, B) keeps
+//! fighting: so neither kicks, or a kick asked for at the last bell would
+//! begin the next fight. The select button (CREATE, VIEW) moves the controller
+//! to the other fighter. The first controller plays the left fighter and a
+//! second the right; the keyboard keeps both of its halves.
 //!
 //! A phone that joined from the page's QR code (`web/phones.js`) comes in
 //! as a controller too, with the fighter the page gave it: it plays that
@@ -113,6 +115,15 @@ impl PadKind {
             PadKind::Phone => "CROSS",
         }
     }
+
+    /// The name printed on the button over its right trigger, which kicks.
+    pub fn kick_name(self) -> &'static str {
+        match self {
+            PadKind::Xbox => "RB",
+            PadKind::PlayStation | PadKind::Other => "R1",
+            PadKind::Phone => "KICK",
+        }
+    }
 }
 
 /// The buttons as the browser's standard layout numbers them (the W3C
@@ -124,7 +135,9 @@ pub mod standard {
     pub const RIGHT: u32 = 1;
     pub const LEFT: u32 = 2;
     pub const TOP: u32 = 3;
-    /// The triggers.
+    /// The buttons over the triggers, and the triggers.
+    pub const L1: u32 = 4;
+    pub const R1: u32 = 5;
     pub const L2: u32 = 6;
     pub const R2: u32 = 7;
     /// The two small buttons in the middle: CREATE or VIEW, OPTIONS or MENU.
@@ -265,9 +278,9 @@ struct Seen {
 /// What the controllers ask for this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PadIntents {
-    /// The punches pressed for, by fighter, in [`Act::ALL`]'s order; a step
+    /// The strikes pressed for, by fighter, in [`Act::ALL`]'s order; a step
     /// is asked for by `walks`.
-    pub acts: [[bool; 4]; 2],
+    pub acts: [[bool; Act::COUNT]; 2],
     /// A step held toward the other fighter, and one away from it, by
     /// fighter: the fighter keeps stepping while it is held.
     pub walks: [[bool; 2]; 2],
@@ -345,6 +358,7 @@ impl Pads {
             let acts = &mut intents.acts[fighter];
             acts[Act::Jab.index()] |= pressed(standard::L2) || pressed(standard::LEFT);
             acts[Act::Cross.index()] |= pressed(standard::R2) || pressed(standard::TOP);
+            acts[Act::Kick.index()] |= pressed(standard::R1) || pressed(standard::L1);
             intents.walks[fighter][0] |= toward;
             intents.walks[fighter][1] |= away;
             intents.pause |= pressed(standard::START);

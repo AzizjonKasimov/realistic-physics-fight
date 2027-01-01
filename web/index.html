@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Fist of Newton: a physics boxing game</title>
-<meta name="description" content="Two boxers on a realistic injury simulation: step in, jab and cross against a computer opponent over three rounds, or a friend, and watch skin, muscle and bone respond through real physics. Runs in your browser, with a keyboard, a touch screen, or a game controller.">
+<meta name="description" content="Two fighters on a realistic injury simulation: step in, jab, cross and kick against a computer opponent over three rounds, or a friend, and watch skin, muscle and bone respond through real physics. Runs in your browser, with a keyboard, a touch screen, or a game controller.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Fist of Newton">
 <meta property="og:description" content="Box a computer opponent over three rounds and watch skin, muscle and bone respond through real physics. Runs in your browser.">
@@ -292,7 +292,7 @@
     <!-- tools/build_web.ps1 fills in the game's version, the engine's, and
          what is new, from Cargo.toml, the engine, and CHANGELOG.md. -->
     <h1 id="title">Fist of Newton <span class="version"></span></h1>
-    <p class="tagline">Box a computer opponent or a friend. Every punch hurts skin, muscle and bone through real physics.</p>
+    <p class="tagline">Box a computer opponent or a friend. Every punch and kick hurts skin, muscle and bone through real physics.</p>
     <p class="warning"><strong>Content warning:</strong> blood, torn tissue and broken bones.</p>
     <fieldset class="level">
       <legend>Your opponent</legend>
@@ -332,13 +332,14 @@
     <dl class="controls">
       <dt>D / A</dt><dt class="pad" data-pad="steps"></dt><dd>Step in toward the other fighter / step back; hold to keep stepping</dd>
       <dt>J / K</dt><dt class="pad" data-pad="punches"></dt><dd>Jab with your front hand / cross with your back hand<span class="with-pad">; <span data-pad-name="faces">square and triangle</span> punch too</span></dd>
-      <dt>← → , .</dt><dt class="pad" data-pad="switch"></dt><dd>A friend plays the right fighter: the arrows step; comma and full stop jab and cross. <span class="with-pad">A second controller plays it too, and <b data-pad-name="select">CREATE</b> moves a controller to the other fighter. </span>Left alone, the computer opponent fights it</dd>
+      <dt>L</dt><dt class="pad" data-pad="kick"></dt><dd>Kick his body, best from just out of reach of your fists<span class="with-pad">; <span data-pad-name="otherKick">L1</span> kicks too</span></dd>
+      <dt>← → , . /</dt><dt class="pad" data-pad="switch"></dt><dd>A friend plays the right fighter: the arrows step; comma, full stop and slash jab, cross and kick. <span class="with-pad">A second controller plays it too, and <b data-pad-name="select">CREATE</b> moves a controller to the other fighter. </span>Left alone, the computer opponent fights it</dd>
       <dt>Space</dt><dt class="pad" data-pad="pause"></dt><dd>Pause</dd>
       <dt>R</dt><dt class="pad" data-pad="again"></dt><dd>Start afresh<span class="with-pad">; on a controller, the next fight once one is over</span></dd>
       <dt>F</dt><dt class="pad" data-pad="keep"></dt><dd>Keep fighting, once the fight is over</dd>
       <dt>M</dt><dt class="pad"></dt><dd>Sound on or off</dd>
       <dt>Level</dt><dt class="pad"></dt><dd>The button at the top starts a new fight against the next level of opponent</dd>
-      <dt>Touch</dt><dt class="pad"></dt><dd>Your moves are buttons: steps at the bottom left, jab and cross at the bottom right</dd>
+      <dt>Touch</dt><dt class="pad"></dt><dd>Your moves are buttons: steps at the bottom left, jab, cross and kick at the bottom right</dd>
       <dt>Phones</dt><dt class="pad"></dt><dd>Two phones can be the controllers: press Show the QR code above, and each player scans it. The first plays the left fighter, the second the right</dd>
     </dl>
     </div>
@@ -348,8 +349,9 @@
       <div class="fold-body">
         <ul class="rules">
           <li>Three rounds of 30 seconds.</li>
-          <li>A knockdown does not stop the fight. A fighter who goes down gets up on his own, and meanwhile the other can go on punching him.</li>
-          <li>After the last round the fighter who landed more clean punches wins: on the head or the body, and landing hard.</li>
+          <li>A knockdown does not stop the fight. A fighter who goes down gets up on his own, and meanwhile the other can go on hitting him.</li>
+          <li>After the last round the fighter who landed more clean hits wins: punches and kicks on the head or the body, landing hard. A kick below the belt does not count.</li>
+          <li>A hard kick to the body bends him over, and the hardest take his legs for a moment. You stand on one leg while you kick.</li>
           <li>Punching tires your arms: the bar under your name shows what they have left, tired arms punch softer, and resting brings the strength back.</li>
           <li>Once the fight is over you can keep fighting: no clock, and arms that never tire. A fight against the dummy is like that from the start.</li>
           <li>Each fight brings another of six opponents, each with his own way to fight. They see what you do a moment late, as a person would, and make mistakes.</li>
@@ -750,9 +752,9 @@
       // The names printed on each kind's buttons, and its two face buttons
       // that punch too.
       const NAMES = {
-        1: { start: "OPTIONS", select: "CREATE", jab: "L2", cross: "R2", faces: "square and triangle" },
-        2: { start: "MENU", select: "VIEW", jab: "LT", cross: "RT", faces: "X and Y" },
-        3: { start: "START", select: "SELECT", jab: "L2", cross: "R2", faces: "the left and top face buttons" }
+        1: { start: "OPTIONS", select: "CREATE", jab: "L2", cross: "R2", kick: "R1", otherKick: "L1", faces: "square and triangle" },
+        2: { start: "MENU", select: "VIEW", jab: "LT", cross: "RT", kick: "RB", otherKick: "LB", faces: "X and Y" },
+        3: { start: "START", select: "SELECT", jab: "L2", cross: "R2", kick: "R1", otherKick: "L1", faces: "the left and top face buttons" }
       };
 
       // The DualSenses the page drives itself for their rumble
@@ -1036,6 +1038,7 @@
         const cells = {
           steps: dpad(["left", "right"]),
           punches: pill(names.jab) + pill(names.cross),
+          kick: pill(names.kick),
           switch: pill(names.select),
           pause: pill(names.start),
           again: face(first.kind, "bottom"),

@@ -65,6 +65,9 @@ pub struct Style {
     pub stubborn: f64,
     /// How often a second he steps in on a player already in reach.
     pub presses: f64,
+    /// The chance that he kicks in place of a punch, where a kick can land
+    /// (`opponent::KICKS`); 0 for one who never does.
+    pub kicks: f64,
     /// How long he stays out of reach before he comes in with an attack, the
     /// shortest and the longest, in seconds; none for one who comes in as soon
     /// as he can.
@@ -83,7 +86,8 @@ pub struct Style {
 }
 
 /// The opponent the game had alone until v0.21: a bit of everything, as his
-/// level has it. The tests and the trial's tables of the levels play him.
+/// level has it, and no kicks. The tests and the trial's tables of the levels
+/// play him.
 pub const PLAIN: Style = Style {
     name: "OPPONENT",
     says: "",
@@ -98,6 +102,7 @@ pub const PLAIN: Style = Style {
     fires_back: 0.15,
     stubborn: 0.0,
     presses: 0.0,
+    kicks: 0.0,
     lurks: None,
     leaves: 0.0,
     gathers: 0.0,
@@ -128,6 +133,7 @@ pub const ALL: [Style; 6] = [
         fires_back: 0.4,
         stubborn: 0.8,
         presses: 1.6,
+        kicks: 0.12,
         temper: Temper::Angry,
         ..PLAIN
     },
@@ -148,6 +154,7 @@ pub const ALL: [Style; 6] = [
         counters: 0.3,
         holds_off: 0.4,
         yields: 2.0,
+        kicks: 0.6,
         lurks: Some((0.25, 1.3)),
         leaves: 0.95,
         temper: Temper::Careful,
@@ -156,7 +163,7 @@ pub const ALL: [Style; 6] = [
     // The counter-puncher.
     Style {
         name: "REACTION",
-        says: "Punch him, and he punches back.",
+        says: "Hit him, and he hits back.",
         kit: Kit::RIGHT,
         wait: 3.2,
         burst: &[1],
@@ -167,13 +174,14 @@ pub const ALL: [Style; 6] = [
         yields: 0.0,
         fires_back: 0.8,
         stubborn: 0.8,
+        kicks: 0.45,
         temper: Temper::Cool,
         ..PLAIN
     },
     // The slugger.
     Style {
         name: "FORCE",
-        says: "He throws only his hardest punch.",
+        says: "He throws only his hardest shots.",
         kit: Kit {
             skin: [(106, 70, 54), (128, 86, 66)],
             hair: (20, 16, 16),
@@ -189,6 +197,7 @@ pub const ALL: [Style; 6] = [
         holds_off: 0.8,
         yields: 1.0,
         stubborn: 0.9,
+        kicks: 0.6,
         lurks: Some((0.9, 2.2)),
         leaves: 0.45,
         temper: Temper::Angry,
@@ -215,6 +224,7 @@ pub const ALL: [Style; 6] = [
         fires_back: 0.3,
         stubborn: 0.9,
         presses: 0.5,
+        kicks: 0.25,
         gathers: 14.0,
         temper: Temper::Careful,
         ..PLAIN
@@ -231,6 +241,7 @@ pub const ALL: [Style; 6] = [
             cloth: [(44, 92, 24), (102, 178, 56)],
             band: [(186, 160, 40), (242, 214, 72)],
         },
+        kicks: 0.4,
         changes: Some((4.0, 9.0)),
         temper: Temper::Angry,
         ..PLAIN
