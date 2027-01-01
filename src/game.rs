@@ -700,6 +700,9 @@ impl Game {
             *idle += dt;
         }
         self.keep_walking();
+        // A fighter gets out of a kick's way by himself; the dummy is there to be kicked.
+        let dummy = self.level() == Level::Dummy && !self.second_player_plays();
+        self.world.overlook_kicks(RIGHT, dummy);
         if matches!(self.bout.stage(), bout::Stage::Break(_)) {
             self.walk_to_corners();
         } else if !self.second_player_plays() && self.bout.outcome().is_none() {
@@ -1498,6 +1501,30 @@ mod tests {
         assert!(matches!(game.bout.stage(), bout::Stage::Round(1)));
         punch_on(&mut game, 5 * 60);
         assert!(game.tiredness(LEFT) > 0.0, "the next fight tires nobody");
+    }
+
+    /// The dummy takes kicks as it takes punches: it does not get out of their way, as
+    /// every fighter does by himself. Of six from where a kick lands, four or more hurt it.
+    #[test]
+    fn the_dummy_takes_kicks() {
+        let hurt = std::thread::scope(|scope| {
+            let kicks = [0, 1, 2, 3, 4, 5].map(|wait| {
+                scope.spawn(move || {
+                    let materials = rp::Materials::default();
+                    let mut game = Game::with(3, Level::Dummy, Rules::default(), materials);
+                    steps(&mut game, 70);
+                    game.press(LEFT, Act::StepIn);
+                    steps(&mut game, 50 + 5 * wait);
+                    game.press(LEFT, Act::Kick);
+                    steps(&mut game, 45);
+                    u32::from(game.world.winded(RIGHT).is_some())
+                })
+            });
+            (kicks.into_iter())
+                .map(|kick| kick.join().expect("a kick was played"))
+                .sum::<u32>()
+        });
+        assert!(hurt >= 4, "{hurt} of six kicks hurt the dummy");
     }
 
     /// The dummy only stands there. The fight against it is free from the
