@@ -3,15 +3,16 @@
 //! Each fighter has five moves (the user, 2027-01-01: "I hate when games have too
 //! many buttons so maybe we can merge jab and cross buttons", "I actually meant
 //! to have a button for blocking", "rename the step in and out buttons"). Two are
-//! pressed: a punch, with the arm the AI that moves the fighter takes, and a kick.
+//! pressed: a punch, with the arm the AI that moves the fighter takes, and a kick. With down held the punch goes
+//! to his body, and else to his head (the user, 2027-01-02: "I still want to be able to do body hits as well").
 //! One is held: a block, which his arms hold until it is let go. Two are steps, to
 //! the left of the screen and to its right, for the fighters may change sides: a
 //! press takes one at once, and held, the fighter keeps stepping, a step at a
 //! time, until it is let go, on a key, a button, or a controller alike.
 //!
 //! The left fighter's player steps with the left hand on A and D (left and right)
-//! and has the right on J, K and L (punch, kick, block). A second player takes the
-//! right fighter with the left and right arrows and comma, full stop and slash, or
+//! and has the right on J, K and L (punch, kick, block), and down is S. A second player takes the
+//! right fighter with the arrows and comma, full stop and slash, or
 //! 1, 2 and 3 on the number pad (punch, kick, block). On the screen the left
 //! fighter's moves are buttons too, for a mouse or for fingers: its steps at the
 //! bottom left, under a left thumb, and its punch, kick and block at the bottom
@@ -29,7 +30,7 @@ use crate::pads::{Pad, PadIntents, PadKind, Pads};
 /// block's keeps its arms up (`Intents::blocks`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
-    /// A straight punch, with whichever arm the AI that moves him chooses.
+    /// A punch at his head, with whichever arm the AI that moves him chooses.
     Punch,
     /// A kick, with whichever leg it chooses.
     Kick,
@@ -39,14 +40,25 @@ pub enum Act {
     /// faces.
     Left,
     Right,
+    /// A punch at his body: the punch's key with down held (`DOWN_KEYS`), or the lower half of its button.
+    Body,
 }
 
 impl Act {
-    pub const ALL: [Act; 5] = [Act::Punch, Act::Kick, Act::Block, Act::Left, Act::Right];
+    pub const ALL: [Act; 6] = [
+        Act::Punch,
+        Act::Kick,
+        Act::Block,
+        Act::Left,
+        Act::Right,
+        Act::Body,
+    ];
     pub const COUNT: usize = Act::ALL.len();
+    /// The ones with a button and a key of their own, which the first five are.
+    pub const BUTTONS: usize = 5;
     /// The ones that strike.
     #[cfg(test)]
-    pub const STRIKES: [Act; 2] = [Act::Punch, Act::Kick];
+    pub const STRIKES: [Act; 3] = [Act::Punch, Act::Body, Act::Kick];
 
     /// Its place in [`Act::ALL`].
     pub fn index(self) -> usize {
@@ -61,6 +73,7 @@ impl Act {
             Act::Block => "block",
             Act::Left => "left",
             Act::Right => "right",
+            Act::Body => "body",
         }
     }
 }
@@ -93,6 +106,7 @@ pub const ACT_KEYS: [[&[KeyCode]; Act::COUNT]; 2] = [
         &[KeyCode::L],
         &[KeyCode::A],
         &[KeyCode::D],
+        &[],
     ],
     [
         &[KeyCode::Comma, KeyCode::Kp1],
@@ -100,8 +114,12 @@ pub const ACT_KEYS: [[&[KeyCode]; Act::COUNT]; 2] = [
         &[KeyCode::Slash, KeyCode::Kp3],
         &[KeyCode::Left],
         &[KeyCode::Right],
+        &[],
     ],
 ];
+
+/// Each fighter's key for down, the left one's first: held, his punch is at the other's body.
+pub const DOWN_KEYS: [KeyCode; 2] = [KeyCode::S, KeyCode::Down];
 
 /// What the players asked for this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -257,6 +275,10 @@ pub fn intents_from<P: Fn(KeyCode) -> bool, D: Fn(KeyCode) -> bool>(
                     .any(|&key| (keys.pressed)(key))
                 || pads.acts[fighter][act.index()];
         }
+        let acts = &mut intents.acts[fighter];
+        if acts[Act::Punch.index()] && ((keys.down)(DOWN_KEYS[fighter]) || pads.down[fighter]) {
+            (acts[Act::Punch.index()], acts[Act::Body.index()]) = (false, true);
+        }
         let held = |act: Act| {
             held.contains(&Button::Act(fighter, act))
                 || ACT_KEYS[fighter][act.index()]
@@ -376,6 +398,44 @@ mod tests {
             let intents = intents_from(&[], &[], &keys(&[key], &[]));
             assert_eq!(asked(&intents, 1), [act], "{key:?}");
             assert_eq!(asked(&intents, 0), [], "{key:?}");
+        }
+    }
+
+    /// With down held, on either half of the keyboard, a controller's stick or D-pad, or a phone, a punch is at the other's
+    /// body, and in place of the one at his head; down alone asks for nothing.
+    #[test]
+    fn a_punch_with_down_held_is_at_the_body() {
+        for (fighter, punch, down) in [
+            (0, KeyCode::J, KeyCode::S),
+            (1, KeyCode::Comma, KeyCode::Down),
+            (1, KeyCode::Kp1, KeyCode::Down),
+        ] {
+            let intents = intents_from(&[], &[], &keys(&[punch], &[punch, down]));
+            assert_eq!(asked(&intents, fighter), [Act::Body], "{punch:?}");
+            assert_eq!(asked(&intents, 1 - fighter), [], "{punch:?}");
+            let intents = intents_from(&[], &[], &keys(&[down], &[down]));
+            assert_eq!(asked(&intents, fighter), [], "{down:?}");
+        }
+        let xbox =
+            |buttons: &[u32], down: f32| pad(0, PadKind::Xbox, buttons, [0.0, down, 0.0, 0.0]);
+        for (still, held) in [
+            (
+                xbox(&[], 0.0),
+                xbox(&[standard::LEFT, standard::PAD_DOWN], 0.0),
+            ),
+            (xbox(&[], 0.9), xbox(&[standard::LEFT], 0.9)),
+            (
+                phone(32, LEFT, &[]),
+                phone(32, LEFT, &[standard::LEFT, standard::PAD_DOWN]),
+            ),
+        ] {
+            let mut seen = Pads::default();
+            assert_eq!(asked(&from_pads(&mut seen, &[still]), 0), []);
+            assert_eq!(
+                asked(&from_pads(&mut seen, &[held]), 0),
+                [Act::Body],
+                "{held:?}"
+            );
         }
     }
 

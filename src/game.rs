@@ -372,7 +372,7 @@ impl Game {
         self.played(fighter);
         if fighter == LEFT {
             page::tell(match act {
-                Act::Punch => Moment::Punch,
+                Act::Punch | Act::Body => Moment::Punch,
                 Act::Kick => Moment::Kick,
                 Act::Block => Moment::Block,
                 Act::Left | Act::Right => Moment::Step,
@@ -775,6 +775,8 @@ impl Game {
                 });
             let strike = if pressed(Act::Punch) {
                 Some(rp::Move::Punch)
+            } else if pressed(Act::Body) {
+                Some(rp::Move::BodyPunch)
             } else if pressed(Act::Kick) {
                 Some(rp::Move::Kick)
             } else {

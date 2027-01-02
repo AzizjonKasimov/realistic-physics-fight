@@ -231,6 +231,8 @@ pub const REACH: f64 = 0.62;
 /// out 42 and fewer (the engine's `print_kicks_in_fights`, 2027-01-01). Nearer,
 /// fists are quicker.
 pub const KICKS: (f64, f64) = (0.46, 0.70);
+/// How many of his punches go to the body: most go to the head, where they knock out.
+const BODY_SHARE: f64 = 0.25;
 /// How soon one who may kick from out of his fists' reach does, in seconds, on
 /// average, if he kicked whenever he could.
 const KICKS_SECONDS: f64 = 0.35;
@@ -1055,7 +1057,13 @@ impl Opponent {
         }
         self.attack_in -= dt;
         self.guard_in -= dt;
-        made
+        // (Any of his punches, but one at a man on the floor, may go to the body.)
+        let body = made == Some(Move::Punch) && !self.last.low && self.chance(BODY_SHARE);
+        if body {
+            Some(Move::BodyPunch)
+        } else {
+            made
+        }
     }
 
     /// With nothing decided: out of reach it comes in; in reach it punches

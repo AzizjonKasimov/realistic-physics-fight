@@ -432,9 +432,13 @@ impl Layout {
     }
 }
 
+/// How much of a punch's button, from its top, is the punch at his head, where it is no circle; what lies under it is
+/// the one at his body, which a keyboard or a controller asks for with down held.
+const HEAD_SHARE: f32 = 0.55;
+
 /// The left fighter's buttons in a window `width` wide, under the line
 /// `bottom` the fighters stand on: at the left its step to the left and its step
-/// to the right, at the right its punch, its kick and its block.
+/// to the right, at the right its punch, its kick and its block, the punch's in two halves ([`HEAD_SHARE`]).
 ///
 /// In a window wide enough for the fighters to stand between the two groups, the
 /// three at the right are as wide together as the two at the left, as they were
@@ -445,7 +449,7 @@ fn fighter_buttons(width: f32, bottom: f32, touch: bool) -> Vec<(Button, Rect)> 
     let (least, most) = BUTTON_WIDTHS;
     let group = 2.0 * most + BUTTON_GAP;
     let wide = width - 2.0 * (MARGIN + group) >= OPEN_BETWEEN * width;
-    let count = Act::COUNT as f32;
+    let count = Act::BUTTONS as f32;
     let (step, strike) = if wide {
         (most, (group - 2.0 * BUTTON_GAP) / 3.0)
     } else {
@@ -459,21 +463,33 @@ fn fighter_buttons(width: f32, bottom: f32, touch: bool) -> Vec<(Button, Rect)> 
     };
     let right = width - MARGIN - strike;
     let next = strike + BUTTON_GAP;
+    let (_, punch) = button(Act::Punch, right - 2.0 * next, strike);
+    let [head, body] = halves(punch, HEAD_SHARE);
     vec![
         button(Act::Left, MARGIN, step),
         button(Act::Right, MARGIN + step + BUTTON_GAP, step),
-        button(Act::Punch, right - 2.0 * next, strike),
+        (Button::Act(LEFT, Act::Punch), head),
+        (Button::Act(LEFT, Act::Body), body),
         button(Act::Kick, right - next, strike),
         button(Act::Block, right, strike),
+    ]
+}
+
+/// The two halves of a punch's button, the one for the head, `share` of it, over the one for the body.
+fn halves(punch: Rect, share: f32) -> [Rect; 2] {
+    let head = share * punch.h;
+    [
+        Rect::new(punch.x, punch.y, punch.w, head - 1.0),
+        Rect::new(punch.x, punch.y + head, punch.w, punch.h - head),
     ]
 }
 
 /// How large a low window's round buttons are across.
 fn round_across(width: f32, height: f32) -> f32 {
     let (least, most) = ROUND_ACROSS;
-    let each = width / Act::COUNT as f32 - ROUND_GAP_BESIDE;
+    let each = width / Act::BUTTONS as f32 - ROUND_GAP_BESIDE;
     (ROUND_SHARE * height)
-        .min(each - ROUND_GAP_BESIDE / Act::COUNT as f32)
+        .min(each - ROUND_GAP_BESIDE / Act::BUTTONS as f32)
         .clamp(least, most)
 }
 
@@ -494,11 +510,17 @@ fn round_buttons(width: f32, height: f32) -> Vec<(Button, Rect)> {
         (Act::Kick, right - next),
         (Act::Block, right),
     ]
-    .map(|(act, x)| {
+    .into_iter()
+    .flat_map(|(act, x)| {
         let place = Rect::new(x + 0.5, height - tall, next - 1.0, tall);
-        (Button::Act(LEFT, act), place)
+        let [head, body] = halves(place, 0.5);
+        match act {
+            Act::Punch => vec![(Act::Punch, head), (Act::Body, body)],
+            _ => vec![(act, place)],
+        }
     })
-    .to_vec()
+    .map(|(act, place)| (Button::Act(LEFT, act), place))
+    .collect()
 }
 
 /// The parts of the screen around the fight, each of which a capture can
@@ -1283,12 +1305,13 @@ fn fighter_label(button: Button) -> (&'static str, &'static str, Option<bool>) {
         Button::Act(_, Act::Block) => ("BLOCK", "L", None),
         Button::Act(_, Act::Left) => ("LEFT", "A", Some(false)),
         Button::Act(_, Act::Right) => ("RIGHT", "D", Some(true)),
+        Button::Act(_, Act::Body) => ("BODY", "S+J", None),
         _ => ("", "", None),
     }
 }
 
 /// The button of a game controller of `kind` that makes a fighter's move:
-/// the D-pad's way for a step, the right trigger for a punch, the button over it for
+/// the D-pad's way for a step, the right trigger for a punch, down held with it for one at his body, the button over it for
 /// a kick, and the one over the left trigger for a block.
 fn fighter_glyph(button: Button, kind: PadKind) -> Option<Glyph> {
     Some(match button {
@@ -1297,6 +1320,7 @@ fn fighter_glyph(button: Button, kind: PadKind) -> Option<Glyph> {
         Button::Act(_, Act::Punch) => Glyph::Named(kind.punch_name()),
         Button::Act(_, Act::Kick) => Glyph::Named(kind.kick_name()),
         Button::Act(_, Act::Block) => Glyph::Named(kind.block_name()),
+        Button::Act(_, Act::Body) => Glyph::DPad(Way::Down),
         _ => return None,
     })
 }
@@ -1428,7 +1452,8 @@ fn draw_button(
 /// One of a low window's round buttons, in the middle of the `rect` that takes
 /// its finger. From the top down it shows, for a step, an arrow the way the
 /// fighter goes, the move's name, and the controller's button that makes it
-/// while the player uses one, else the key, except on a touch screen.
+/// while the player uses one, else the key, except on a touch screen. The punch's
+/// two halves are one circle with a line across, which has room for their names alone.
 fn draw_round_button(
     layout: &Layout,
     button: Button,
@@ -1444,15 +1469,44 @@ fn draw_round_button(
     const KEY_ROOM: f32 = 20.0;
     let (title, key, to_the_right) = fighter_label(button);
     let radius = 0.5 * round_across(layout.width, layout.height);
-    let at = rect.center();
+    // Which half of the punch's circle it is, if it is one, and that circle's middle.
+    let half = match button {
+        Button::Act(_, Act::Punch) => Some(-1.0),
+        Button::Act(_, Act::Body) => Some(1.0),
+        _ => None,
+    };
+    let mut at = rect.center();
+    if half.is_some() {
+        let halves = (layout.buttons.iter())
+            .filter(|(button, _)| matches!(button, Button::Act(LEFT, Act::Punch | Act::Body)));
+        let whole = halves.fold(rect, |whole, (_, half)| whole.combine_with(*half));
+        at = whole.center();
+    }
     let back = if held {
         with_alpha(accent, 0.5)
     } else {
         with_alpha(palette.hud_back, ROUND_BACK)
     };
-    draw_poly(at.x, at.y, SIDES, radius, 0.0, back);
+    // (The lower half's comes second, and only lights up over the circle that is there.)
+    if half != Some(1.0) || held {
+        draw_poly(at.x, at.y, SIDES, radius, 0.0, back);
+    }
     let rim = with_alpha(accent, ROUND_RIM);
     draw_poly_lines(at.x, at.y, SIDES, radius - 2.0, 0.0, 2.0, rim);
+    if let Some(half) = half {
+        let wide = measure_text(title, None, SIZE as u16, 1.0).width;
+        draw_line(
+            at.x - radius + 2.0,
+            at.y,
+            at.x + radius - 2.0,
+            at.y,
+            1.5,
+            rim,
+        );
+        let baseline = at.y + half * 0.4 * radius + 0.3 * SIZE;
+        draw_text(title, at.x - 0.5 * wide, baseline, SIZE, palette.hud_text);
+        return;
+    }
     let glyph = layout
         .prompts
         .left
@@ -1508,6 +1562,7 @@ fn draw_second_players_keys(layout: &Layout, palette: &Palette) {
         "PLAYER 2 PLAYS THE RIGHT FIGHTER",
         "ARROWS  step",
         ",  punch     .  kick     /  block",
+        "DOWN and ,  punch to the body",
     ];
     // With a game controller connected, a second one plays it too.
     if let Some(kind) = layout.prompts.connected {
@@ -1522,7 +1577,7 @@ fn draw_second_players_keys(layout: &Layout, palette: &Palette) {
     if to - from < widest + 24.0 {
         return;
     }
-    let top = punch.y + (punch.h - lines.len() as f32 * (size + 5.0)) * 0.5;
+    let top = punch.y + (step.h - lines.len() as f32 * (size + 5.0)) * 0.5;
     for (row, line) in lines.iter().enumerate() {
         let measure = measure_text(line, None, size as u16, 1.0);
         draw_text(
@@ -1723,8 +1778,11 @@ mod tests {
             let elbows = near.origin.y + 0.4 * near.height;
             let across = round_across(width, height);
             for &(button, rect) in &layout.buttons {
+                // (The punch's two halves share one button.)
+                let half = matches!(button, Button::Act(_, Act::Punch | Act::Body));
+                let least = if half { 36.0 } else { across };
                 assert!(
-                    across >= 44.0 && rect.w >= across && rect.h >= across,
+                    across >= 44.0 && rect.w >= across && rect.h >= least,
                     "{at}: {button:?} is small, {across} across in {rect:?}"
                 );
                 assert!(
@@ -1844,7 +1902,7 @@ mod tests {
         }
     }
 
-    /// The left fighter has a button for each of its five moves, all on the
+    /// The left fighter has a button for each of its five moves, the punch's in two halves, all on the
     /// screen under the fighters, none over another, at every size.
     #[test]
     fn every_move_has_a_button_of_its_own() {

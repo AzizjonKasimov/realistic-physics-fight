@@ -331,16 +331,17 @@
          kind; .with-pad text shows only then. -->
     <dl class="controls">
       <dt>A / D</dt><dt class="pad" data-pad="steps"></dt><dd>Step to the left / to the right; hold to keep stepping</dd>
-      <dt>J</dt><dt class="pad" data-pad="punch"></dt><dd>Punch; your fighter picks the hand<span class="with-pad">. <span data-pad-name="otherPunch">L2 and square</span> punch too</span></dd>
+      <dt>J</dt><dt class="pad" data-pad="punch"></dt><dd>Punch his head; your fighter picks the hand<span class="with-pad">. <span data-pad-name="otherPunch">L2 and square</span> punch too</span></dd>
+      <dt>S + J</dt><dt class="pad" data-pad="body"></dt><dd>Punch his body: hold down and punch</dd>
       <dt>K</dt><dt class="pad" data-pad="kick"></dt><dd>Kick, best from just out of reach of your fists<span class="with-pad">. <span data-pad-name="otherKick">Triangle</span> kicks too</span></dd>
       <dt>L</dt><dt class="pad" data-pad="block"></dt><dd>Block: hold it, and your arms stop punches and kicks</dd>
-      <dt>← → , . /</dt><dt class="pad" data-pad="switch"></dt><dd>A friend plays the right fighter: the arrows step; comma, full stop and slash punch, kick and block. <span class="with-pad">A second controller plays it too, and <b data-pad-name="select">CREATE</b> moves a controller to the other fighter. </span>Left alone, the computer opponent fights it</dd>
+      <dt>← → , . /</dt><dt class="pad" data-pad="switch"></dt><dd>A friend plays the right fighter: the arrows left and right step; comma, full stop and slash punch, kick and block, and with the arrow down comma punches the body. <span class="with-pad">A second controller plays it too, and <b data-pad-name="select">CREATE</b> moves a controller to the other fighter. </span>Left alone, the computer opponent fights it</dd>
       <dt>Space</dt><dt class="pad" data-pad="pause"></dt><dd>Pause</dd>
       <dt>R</dt><dt class="pad" data-pad="again"></dt><dd>Start afresh<span class="with-pad">; on a controller, the next fight once one is over</span></dd>
       <dt>F</dt><dt class="pad" data-pad="keep"></dt><dd>Keep fighting, once the fight is over</dd>
       <dt>M</dt><dt class="pad"></dt><dd>Sound on or off</dd>
       <dt>Level</dt><dt class="pad"></dt><dd>The button at the top starts a new fight against the next level of opponent</dd>
-      <dt>Touch</dt><dt class="pad"></dt><dd>Your moves are buttons: steps at the bottom left, punch, kick and block at the bottom right. Hold BLOCK to keep your arms up</dd>
+      <dt>Touch</dt><dt class="pad"></dt><dd>Your moves are buttons: steps at the bottom left, punch, kick and block at the bottom right. The lower part of PUNCH punches the body. Hold BLOCK to keep your arms up</dd>
       <dt>Phones</dt><dt class="pad"></dt><dd>Two phones can be the controllers: press Show the QR code above, and each player scans it. The first plays the left fighter, the second the right</dd>
     </dl>
     </div>
@@ -1039,6 +1040,7 @@
         const names = NAMES[first.kind];
         const cells = {
           steps: dpad(["left", "right"]),
+          body: dpad(["down"]),
           punch: pill(names.punch),
           kick: pill(names.kick),
           block: pill(names.block),

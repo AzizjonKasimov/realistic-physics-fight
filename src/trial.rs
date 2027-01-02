@@ -104,6 +104,8 @@ pub enum Player {
     /// Hammers the punch button as the spammer does, and steps in after an
     /// opponent who steps out of its reach.
     Presser,
+    /// The same with the punch to the body, down held.
+    BodyPuncher,
     /// Steps to where a kick lands and hammers the kick button: a kick the
     /// moment the last is over.
     Kicker,
@@ -118,7 +120,7 @@ pub enum Player {
 }
 
 impl Player {
-    pub const ALL: [Player; 11] = [
+    pub const ALL: [Player; 12] = [
         Player::Idle,
         Player::Jabber,
         Player::Boxer,
@@ -126,6 +128,7 @@ impl Player {
         Player::Target,
         Player::Spammer,
         Player::Presser,
+        Player::BodyPuncher,
         Player::Kicker,
         Player::Kickboxer,
         Player::Blocker,
@@ -164,6 +167,7 @@ impl Script {
             Act::Block => "block1=on",
             Act::Left => "left1",
             Act::Right => "right1",
+            Act::Body => "body1",
         });
     }
 
@@ -216,15 +220,19 @@ impl Script {
             }
             return;
         }
-        if matches!(self.player, Player::Spammer | Player::Presser) {
-            if self.player == Player::Presser && apart > REACH {
+        if matches!(
+            self.player,
+            Player::Spammer | Player::Presser | Player::BodyPuncher
+        ) {
+            if self.player != Player::Spammer && apart > REACH {
                 if !busy {
                     self.step(game, true);
                 }
                 return;
             }
             if doing.punch.is_none() {
-                self.press(game, Act::Punch);
+                let body = self.player == Player::BodyPuncher;
+                self.press(game, if body { Act::Body } else { Act::Punch });
             }
             return;
         }
@@ -253,6 +261,7 @@ impl Script {
             | Player::Target
             | Player::Spammer
             | Player::Presser
+            | Player::BodyPuncher
             | Player::Kicker
             | Player::Blocker => {}
             Player::Jabber => {
@@ -264,7 +273,9 @@ impl Script {
                 if apart < CLOSE && draw < 0.15 {
                     self.step(game, false);
                 } else {
-                    self.press(game, Act::Punch);
+                    // (One punch in four at the body, as the computer's.)
+                    let body = self.unit() < 0.25;
+                    self.press(game, if body { Act::Body } else { Act::Punch });
                 }
                 self.wait = if self.player == Player::Paced {
                     1.2 + 1.3 * self.unit()
@@ -1272,6 +1283,7 @@ fn move_word(fighter: usize, made: rp::Move) -> String {
     let who = if fighter == LEFT { "" } else { "2" };
     match made {
         rp::Move::Punch => format!("punch{who}"),
+        rp::Move::BodyPunch => format!("body{who}"),
         rp::Move::Block(true) => format!("block{who}=on"),
         rp::Move::Block(false) => format!("block{who}=off"),
         rp::Move::Jab => format!("jab{who}"),

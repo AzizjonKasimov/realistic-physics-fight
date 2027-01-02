@@ -462,6 +462,7 @@ fn parse_gesture(spec: &str) -> Result<Vec<Step>, String> {
             ),
             ("punch" | "jab" | "cross", None) => Step::Press(fighter, Act::Punch),
             ("kick", None) => Step::Press(fighter, Act::Kick),
+            ("body", None) => Step::Press(fighter, Act::Body),
             ("block", Some("on")) => Step::Block(fighter, true),
             ("block", Some("off")) => Step::Block(fighter, false),
             ("step", Some("in")) => Step::Toward(fighter, true),

@@ -24,9 +24,9 @@
   // What each bit of a phone's message means (pad.html, BUTTONS), turned
   // into the standard layout's buttons the game reads (src/pads.rs,
   // standard): a step to the left and one to the right are the D-pad's, a punch
-  // the left face button, a kick the button over the right trigger, and the block
-  // the one over the left.
-  const BUTTONS = [14, 15, 2, 5, 4];
+  // the left face button, a kick the button over the right trigger, the block
+  // the one over the left, and down the D-pad's.
+  const BUTTONS = [14, 15, 2, 5, 4, 13];
   function standardButtons(held) {
     let bits = 0;
     BUTTONS.forEach(function (button, index) {

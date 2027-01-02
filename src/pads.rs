@@ -145,7 +145,8 @@ pub mod standard {
     /// The two small buttons in the middle: CREATE or VIEW, OPTIONS or MENU.
     pub const SELECT: u32 = 8;
     pub const START: u32 = 9;
-    /// The D-pad, across.
+    /// The D-pad, down and across.
+    pub const PAD_DOWN: u32 = 13;
     pub const PAD_LEFT: u32 = 14;
     pub const PAD_RIGHT: u32 = 15;
 }
@@ -243,11 +244,12 @@ const LET_GO: f32 = 0.35;
 const PULLED: f32 = 0.5;
 const RELEASED: f32 = 0.3;
 
-/// The ways a stick or the D-pad points across.
+/// The ways a stick or the D-pad points, but for up, which does nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Ways {
     left: bool,
     right: bool,
+    down: bool,
 }
 
 impl Ways {
@@ -255,11 +257,12 @@ impl Ways {
     /// last frame (`was`).
     fn of(pad: &Pad, buttons: u32, was: Ways) -> Ways {
         let stick = |was: bool, along: f32| along > if was { LET_GO } else { PUSHED };
-        let across = pad.axes[0];
+        let (across, down) = (pad.axes[0], pad.axes[1]);
         let held = |button: u32| pad.standard && buttons & (1 << button) != 0;
         Ways {
             left: stick(was.left, -across) || held(standard::PAD_LEFT),
             right: stick(was.right, across) || held(standard::PAD_RIGHT),
+            down: stick(was.down, down) || held(standard::PAD_DOWN),
         }
     }
 }
@@ -288,6 +291,8 @@ pub struct PadIntents {
     pub walks: [[bool; 2]; 2],
     /// The block held, by fighter.
     pub blocks: [bool; 2],
+    /// Down held, by fighter: his punch is at the other's body.
+    pub down: [bool; 2],
     pub pause: bool,
     /// The bottom face button was pressed: once a fight is over, the next.
     pub again: bool,
@@ -362,6 +367,7 @@ impl Pads {
             intents.blocks[fighter] |= down(standard::L1);
             intents.walks[fighter][0] |= ways.left;
             intents.walks[fighter][1] |= ways.right;
+            intents.down[fighter] |= ways.down;
             intents.pause |= pressed(standard::START);
             intents.again |= pressed(standard::BOTTOM);
             intents.keep |= pressed(standard::RIGHT);

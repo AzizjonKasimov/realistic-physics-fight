@@ -504,6 +504,13 @@ fn obeys(seed: u64, he: He, way: f64, blow: Option<Act>) -> Obeyed {
         game.walk(LEFT, false, walks && off > 0.0 && game.stands(LEFT) < -0.3);
         game.step();
     }
+    // (Both stand still again.)
+    for _ in 0..50 {
+        game.second_player_joins();
+        game.walk(LEFT, false, false);
+        game.walk(RIGHT, false, false);
+        game.step();
+    }
     let height = rp::world_frame().height;
     let metres = 1.75 / height;
     // (Hips and feet, whose bones are more than one each.)
