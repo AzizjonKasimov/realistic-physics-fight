@@ -560,8 +560,10 @@ pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rul
     let mut gesture: Vec<String> = Vec::new();
     let mut waited = 0;
     // `RP_TRACE_BOUT`'s landings: when each fighter's last punch or kick key came,
-    // and how far apart they then stood.
+    // and how far apart they then stood; and its kicks, each with what the other was
+    // doing before it touched him.
     let mut keyed = [(0.0, 0.0); 2];
+    let mut kick_before: [Option<(rp::Kicking, &'static str)>; 2] = [None; 2];
     let mut measured = [0; 2];
     let mut cost = Cost::from_env();
     if cost.is_some() {
@@ -873,6 +875,28 @@ pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rul
         // And how hard each punch on a head turned it, once its blow has
         // passed, and how often its fighter has been rocked.
         for fighter in [LEFT, RIGHT] {
+            // Each kick once it is over, and what the other was doing before it touched him.
+            let now = game.world.fighter_doing(fighter).and_then(|his| his.kick);
+            let last = kick_before[fighter].take();
+            if let Some((did, at)) = last.filter(|(did, _)| now.is_none_or(|now| now.age < did.age))
+            {
+                if std::env::var("RP_TRACE_BOUT").is_ok() {
+                    println!(
+                        "kick over {clock:.2} {} at one {at}: {:.0} J into his body, {:.0} low, {:.0} into his arms, {:.0} felt",
+                        if fighter == LEFT { "P" } else { "O" },
+                        did.hit,
+                        did.low,
+                        did.into_arms,
+                        did.felt,
+                    );
+                }
+            }
+            kick_before[fighter] = now.map(|now| {
+                let touched = now.landed || now.into_arms > 0.0;
+                let same = last.filter(|(did, _)| touched && now.age >= did.age);
+                let at = same.map_or_else(|| doing_word(&game, 1 - fighter), |(_, at)| at);
+                (now, at)
+            });
             let (count, turn) = game.world.head_blows(fighter);
             if count != measured[fighter] && std::env::var("RP_TRACE_BOUT").is_ok() {
                 println!(
@@ -919,19 +943,7 @@ pub fn play_bout(who: Style, level: Level, player: Player, seed: u64, rules: Rul
                     .world
                     .fighter_stamina(punch.by)
                     .map_or([1.0; 2], |left| left.arms);
-                // What the one struck was doing.
-                let his = game.world.fighter_doing(punch.on).unwrap_or_default();
-                let doing = match his {
-                    _ if game.world.knocked_out(punch.on) => "out",
-                    _ if his.fallen => "down",
-                    _ if his.kick.is_some() => "kicking",
-                    _ if his.punch.is_some() => "punching",
-                    _ if his.blocking => "blocking",
-                    _ if his.step.is_some_and(|step| step.forward) => "stepping in",
-                    _ if his.step.is_some() => "stepping back",
-                    _ if game.world.winded(punch.on).is_some() => "winded",
-                    _ => "standing",
-                };
+                let doing = doing_word(&game, punch.on);
                 println!(
                     "landing {clock:.2} {} {} on {:?} {:.2} m/s {:.2} kg key {:.3} s ago from {from:.3} now {:.3} arms {:.2} {:.2}, {doing}{}",
                     if punch.by == LEFT { "P" } else { "O" },
@@ -1213,6 +1225,22 @@ fn posture(game: &Game, fighter: usize) -> String {
         world.fighter_low_point(fighter).map_or(f64::NAN, up),
         game.apart(),
     )
+}
+
+/// What `fighter` is doing, in a word, as `RP_TRACE_BOUT` prints it.
+fn doing_word(game: &Game, fighter: usize) -> &'static str {
+    let his = game.world.fighter_doing(fighter).unwrap_or_default();
+    match his {
+        _ if game.world.knocked_out(fighter) => "out",
+        _ if his.fallen => "down",
+        _ if his.kick.is_some() => "kicking",
+        _ if his.punch.is_some() => "punching",
+        _ if his.blocking => "blocking",
+        _ if his.step.is_some_and(|step| step.forward) => "stepping in",
+        _ if his.step.is_some() => "stepping back",
+        _ if game.world.winded(fighter).is_some() => "winded",
+        _ => "standing",
+    }
 }
 
 /// What keeps `fighter` from fighting now, in a word, as `RP_TRACE_BOUT` prints it:

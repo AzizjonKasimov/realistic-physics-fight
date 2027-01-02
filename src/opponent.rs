@@ -1297,6 +1297,7 @@ mod tests {
                     hit: 0.0,
                     low: 0.0,
                     into_arms: 0.0,
+                    felt: 0.0,
                 }),
                 ..rp::Doing::default()
             },

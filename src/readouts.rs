@@ -161,6 +161,63 @@ fn print_steps_behind_a_block() {
     }
 }
 
+/// What a block saves from a kick in the game: a player walks in with one to three steps, stands
+/// for a while and kicks, at the dummy, who takes it as it comes, and the same at a second player who
+/// holds the block. For each how far apart they stood, what it drove into his body and his arms, in
+/// joules, what of that he felt, and whether he went down in the two seconds after.
+#[test]
+#[ignore = "prints what a block saves from a kick; run with --ignored --nocapture"]
+fn print_kicks_at_a_block() {
+    let mut plays = Vec::new();
+    for steps in 1..=3usize {
+        for wait in 0..number("RP_TRIES", 6.0) as usize {
+            plays.push((steps, wait));
+        }
+    }
+    let kick = |(steps, wait): (usize, usize), blocks: bool| {
+        let materials = rp::Materials::default();
+        let mut game = Game::with(1, Level::Dummy, one_round(60.0), materials);
+        let begins = 70 + 50 * steps + 40 + 7 * wait;
+        let (mut apart, mut down) = (0.0, false);
+        let (mut did, mut now): (Option<rp::Kicking>, _) = (None, None);
+        for step in 0..begins + 140 {
+            if blocks {
+                game.second_player_joins();
+                game.block(RIGHT, step + 40 >= begins);
+            }
+            if step >= 70 && step < 70 + 50 * steps && (step - 70) % 50 == 0 {
+                game.press(LEFT, Act::Right);
+            }
+            if step == begins {
+                apart = game.apart();
+                game.press(LEFT, Act::Kick);
+            }
+            game.step();
+            now = (game.world.fighter_doing(LEFT).and_then(|his| his.kick)).or(now);
+            did = now.or(did);
+            down |= step > begins && game.world.fighter_fallen(RIGHT);
+        }
+        let did = did.expect("a kick");
+        (apart, did.hit, did.into_arms, did.felt, down)
+    };
+    let told = std::thread::scope(|scope| {
+        let plays: Vec<_> = (plays.iter())
+            .flat_map(|&play| [(play, false), (play, true)])
+            .map(|(play, blocks)| scope.spawn(move || (play, blocks, kick(play, blocks))))
+            .collect();
+        (plays.into_iter())
+            .map(|play| play.join().expect("a kick was played"))
+            .collect::<Vec<_>>()
+    });
+    for ((steps, wait), blocks, (apart, hit, arms, felt, down)) in told {
+        println!(
+            "{steps} steps in, wait {wait}, {}: from {apart:.2}, {hit:3.0} J into his body, {arms:3.0} into his arms, {felt:3.0} felt{}",
+            if blocks { "BLOCK  " } else { "nothing" },
+            if down { ", down" } else { "" }
+        );
+    }
+}
+
 /// How long the two stand in one another, both on their feet with their hips less than a
 /// quarter of a body height apart, in bouts of every scripted player; and how long a
 /// fighter who is down takes to stand from when his muscles are his own again, by

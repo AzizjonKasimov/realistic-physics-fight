@@ -6,7 +6,8 @@
 //! block, and a step to either side. A punch goes past the other fighter's hands
 //! and lands on its head or its body, and a kick lands on its body from farther
 //! than a fist reaches, but for a fighter who blocks: his arms stop what comes to
-//! them, and hurt for it (its `guard.rs`). Blows hurt the fighters as they hurt
+//! them, and hurt for it, and a part of a kick goes on into his belly behind them
+//! (its `guard.rs`). Blows hurt the fighters as they hurt
 //! bodies in the sandbox. A blow that turns the head hard enough knocks a fighter
 //! out (the engine's
 //! `knockout.rs`): it goes down, lies limp for longer the harder the blow, and
