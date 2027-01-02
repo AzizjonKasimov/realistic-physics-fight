@@ -65,7 +65,8 @@
 //! Script steps: `wait=N` lets N steps pass. A fighter's move is its name with
 //! the fighter's number, 1 the left and 2 the right: `punch1`, `kick1`, `left1`, and
 //! `right1` press a punch, a kick, and a step to the left and to the right; `in1` and
-//! `out1` step to the other and away from him, whichever way that is; and `block1=on` and
+//! `out1` step to the other and away from him, whichever way that is; `walk1=right`, `walk1=left` and
+//! `walk1=off` hold a step's key and let it go; and `block1=on` and
 //! `block1=off` hold the block and let it go. `player2` has
 //! a second player take the right fighter, who then moves only as the script
 //! says. `keep` has the players keep fighting once the fight is over, as the
@@ -155,6 +156,8 @@ enum Step {
     Toward(usize, bool),
     /// The block, held or let go.
     Block(usize, bool),
+    /// A fighter's player holds a step's key, to the left (-1) or to the right (1), or none (0).
+    Walk(usize, i8),
     SecondPlayer,
     KeepFighting,
     Pause,
@@ -395,6 +398,12 @@ fn parse(spec: &str) -> Result<Vec<Step>, String> {
                 ("out1", None, _) => Ok(Step::Toward(LEFT, false)),
                 ("in2", None, _) => Ok(Step::Toward(RIGHT, true)),
                 ("out2", None, _) => Ok(Step::Toward(RIGHT, false)),
+                ("walk1" | "walk2", Some(way), _) => {
+                    let fighter = if name == "walk1" { LEFT } else { RIGHT };
+                    walk_way(way)
+                        .map(|way| Step::Walk(fighter, way))
+                        .ok_or_else(|| format!("`{part}` walks left, right, or off"))
+                }
                 (_, Some(held @ ("on" | "off")), Some(Button::Act(fighter, Act::Block))) => {
                     Ok(Step::Block(fighter, held == "on"))
                 }
@@ -405,6 +414,16 @@ fn parse(spec: &str) -> Result<Vec<Step>, String> {
             }
         })
         .collect()
+}
+
+/// Which way a held step's key walks, as a script and a gesture write it.
+fn walk_way(word: &str) -> Option<i8> {
+    match word {
+        "left" => Some(-1),
+        "right" => Some(1),
+        "off" => Some(0),
+        _ => None,
+    }
 }
 
 /// A gesture's words that are strikes, and so no tool at its beginning.
@@ -447,6 +466,10 @@ fn parse_gesture(spec: &str) -> Result<Vec<Step>, String> {
             ("block", Some("off")) => Step::Block(fighter, false),
             ("step", Some("in")) => Step::Toward(fighter, true),
             ("step", Some("out")) => Step::Toward(fighter, false),
+            ("walk", Some(way)) => Step::Walk(
+                fighter,
+                walk_way(way).ok_or_else(|| format!("`{part}` walks left, right, or off"))?,
+            ),
             ("shove", _) => return Err(format!("the game has no shoves: `{part}`")),
             _ => return Err(format!("unknown gesture step `{part}`")),
         });
@@ -493,6 +516,9 @@ fn parse_replay(spec: &str) -> Result<Vec<Vec<(usize, realistic_physics::Move)>>
             ("kick", None) => Move::Kick,
             ("step", Some("in")) => Move::StepIn,
             ("step", Some("out")) => Move::StepOut,
+            ("walk", Some(way)) => Move::Walk(
+                walk_way(way).ok_or_else(|| format!("`{part}` walks left, right, or off"))?,
+            ),
             ("shove", Some(newton_seconds)) => Move::Shoved(
                 newton_seconds
                     .parse()
@@ -550,6 +576,7 @@ pub async fn run(request: Request) {
     let mut waiting = 0;
     let mut shown: Vec<Button> = Vec::new();
     let mut second_player = false;
+    let mut walks = [0_i8; 2];
     // The game hears the world after each step and mixes it as it plays it
     // (`main.rs`: `Game::advance` and `Player`), one step's time a step.
     let bank = request
@@ -593,6 +620,7 @@ pub async fn run(request: Request) {
                     game.press(fighter, if way > 0.0 { Act::Right } else { Act::Left });
                 }
                 Step::Block(fighter, held) => game.block(fighter, held),
+                Step::Walk(fighter, way) => walks[fighter] = way,
                 Step::SecondPlayer => second_player = true,
                 Step::KeepFighting => game.keep_fighting(),
                 Step::Pause => game.running = !game.running,
@@ -603,6 +631,9 @@ pub async fn run(request: Request) {
         waiting = waiting.saturating_sub(1);
         if second_player {
             game.second_player_joins();
+        }
+        for fighter in [LEFT, RIGHT] {
+            game.walk(fighter, walks[fighter] < 0, walks[fighter] > 0);
         }
         let ended = game.outcome().is_some();
         let knockdowns = game.bout.knockdowns();

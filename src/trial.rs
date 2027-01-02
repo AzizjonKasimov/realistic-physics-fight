@@ -1279,6 +1279,10 @@ fn move_word(fighter: usize, made: rp::Move) -> String {
         rp::Move::Kick => format!("kick{who}"),
         rp::Move::StepIn => format!("step{who}=in"),
         rp::Move::StepOut => format!("step{who}=out"),
+        rp::Move::Walk(way) => {
+            let way = ["left", "off", "right"][(way.signum() + 1) as usize];
+            format!("walk{who}={way}")
+        }
         rp::Move::Shoved(newton_seconds) => format!("shove{who}={newton_seconds}"),
     }
 }
@@ -1677,7 +1681,10 @@ mod tests {
                 rested < 2
                     || moves.iter().all(|(_, made)| matches!(
                         made,
-                        rp::Move::StepIn | rp::Move::StepOut | rp::Move::Block(false)
+                        rp::Move::StepIn
+                            | rp::Move::StepOut
+                            | rp::Move::Walk(_)
+                            | rp::Move::Block(false)
                     )),
                 "a punch was asked for {rested} steps into the rest: {moves:?}"
             );

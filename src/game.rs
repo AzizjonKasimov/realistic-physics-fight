@@ -62,6 +62,9 @@ pub const RING_HALF: f64 = 0.80;
 /// How far a step carries a fighter, in body heights (the engine's
 /// `one_ai::STEP_PLACE`).
 const STEP: f64 = 0.17;
+/// From how near a fighter pushes the other by walking into him, in body heights (the engine's
+/// `ai_fighters::PUSHED_FROM`).
+const PUSHES_FROM: f64 = 0.45;
 
 /// How long real boxers rest between rounds, in seconds: a break rests the
 /// fighters' arms as long as that, however short it is on the clock.
@@ -168,9 +171,11 @@ pub struct Game {
     /// The moves each fighter's player pressed since the last step, in
     /// [`Act::ALL`]'s order.
     acts: [[bool; Act::COUNT]; 2],
-    /// The step each fighter's player holds, on its key, its button, or a
-    /// controller, which it keeps taking, a step at a time, while it is held.
-    walking: [Option<Act>; 2],
+    /// Which way each fighter's player holds a step, on its key, its button, or a
+    /// controller: -1 to the left, 1 to the right, 0 neither; and which way the engine was last
+    /// told that he walks.
+    walking: [i8; 2],
+    told_walk: [i8; 2],
     /// Whether each fighter's player, or the computer opponent, holds his block
     /// now, and whether the engine was last told that he does.
     blocking: [bool; 2],
@@ -270,7 +275,8 @@ impl Game {
             running: true,
             muted: false,
             acts: [[false; Act::COUNT]; 2],
-            walking: [None; 2],
+            walking: [0; 2],
+            told_walk: [0; 2],
             blocking: [false; 2],
             told_block: [false; 2],
             opponent: Opponent::new(level, who, seed),
@@ -375,15 +381,11 @@ impl Game {
     }
 
     /// Whether `fighter`'s player holds a step, on its key, its button, or a
-    /// controller, to the left or to the right: the fighter keeps stepping that
-    /// way, a step at a time, while it is held (and stands, if both are).
+    /// controller, to the left or to the right: the fighter walks on that
+    /// way while it is held, whatever else he does (and stands, if both are).
     pub fn walk(&mut self, fighter: usize, left: bool, right: bool) {
-        self.walking[fighter] = match (left, right) {
-            (true, false) => Some(Act::Left),
-            (false, true) => Some(Act::Right),
-            _ => None,
-        };
-        if self.walking[fighter].is_some() {
+        self.walking[fighter] = i8::from(right) - i8::from(left);
+        if self.walking[fighter] != 0 {
             self.played(fighter);
         }
     }
@@ -430,23 +432,24 @@ impl Game {
         self.stepped as f64 - 1.0 + self.pacing.between(step)
     }
 
-    /// Each fighter whose player holds a step takes its next step once the
-    /// last is done, unless it would leave the ring.
-    fn keep_walking(&mut self) {
-        for fighter in [LEFT, RIGHT] {
-            let Some(act) = self.walking[fighter] else {
-                continue;
-            };
-            let free = self
-                .world
-                .fighter_doing(fighter)
-                .is_some_and(|doing| doing.step.is_none() && !doing.fallen);
-            let pressed = [Act::Left, Act::Right].map(|step| self.acts[fighter][step.index()]);
-            let way = if act == Act::Left { -1.0 } else { 1.0 };
-            if free && !pressed.contains(&true) && self.room(fighter, way) {
-                self.press(fighter, act);
-            }
+    /// Tells the engine which way `fighter` walks on, as it changes: the way his player holds, for as
+    /// long as there is room. It goes down as a step's key does, and so let go soon it was one step.
+    fn told_to_walk(&mut self, fighter: usize) -> Option<rp::Move> {
+        let way = self.walking[fighter];
+        let way = if self.room(fighter, f64::from(way)) {
+            way
+        } else {
+            0
+        };
+        if way == self.told_walk[fighter] {
+            return None;
         }
+        self.told_walk[fighter] = way;
+        if way != 0 {
+            let act = if way < 0 { Act::Left } else { Act::Right };
+            self.acts[fighter][act.index()] = true;
+        }
+        Some(rp::Move::Walk(way))
     }
 
     /// A second player takes the right fighter, as pressing its keys does:
@@ -515,9 +518,13 @@ impl Game {
     }
 
     /// Whether `fighter` has room in the ring for a step to the `way`, -1 the
-    /// screen's left and 1 its right.
+    /// screen's left and 1 its right: room of his own, and nobody before him whom he would push
+    /// over the ropes.
     pub fn room(&self, fighter: usize, way: f64) -> bool {
-        way * self.stands(fighter) + STEP <= RING_HALF
+        let (own, his) = (way * self.stands(fighter), way * self.stands(1 - fighter));
+        let pushes = his > own && his - own < PUSHES_FROM;
+        let at_the_ropes = pushes && his > RING_HALF && !self.world.fighter_fallen(1 - fighter);
+        own + STEP <= RING_HALF && !at_the_ropes
     }
 
     /// Whether `fighter` has room in the ring for a step back.
@@ -700,29 +707,17 @@ impl Game {
         }
     }
 
-    /// `fighter` goes to `place` across the world, a step at a time, and
+    /// `fighter` walks to `place` across the world and
     /// stands there; its player's moves do not count.
     fn walk_to(&mut self, fighter: usize, place: f64) {
         self.acts[fighter] = [false; Act::COUNT];
         self.blocking[fighter] = false;
-        let (Some(stands), Some(doing)) = (
-            self.world.fighter_stands(fighter),
-            self.world.fighter_doing(fighter),
-        ) else {
+        let Some(stands) = self.world.fighter_stands(fighter) else {
             return;
         };
-        if doing.fallen || doing.step.is_some() {
-            return;
-        }
-        // Within a step of it he is home. A step carries him up to 20 cm farther than it is
-        // told to, and back after it: corrected from half a step off, he stepped in past his
-        // corner, and back, and in, the whole rest long (2027-01-01).
+        // Within a step of it he is home.
         let off = (place - stands) / rp::world_frame().height;
-        if off < -STEP {
-            self.acts[fighter][Act::Left.index()] = true;
-        } else if off > STEP {
-            self.acts[fighter][Act::Right.index()] = true;
-        }
+        self.walking[fighter] = i8::from(off > STEP) - i8::from(off < -STEP);
     }
 
     /// One simulation step: the players' and the computer opponent's moves,
@@ -736,10 +731,6 @@ impl Game {
         if let Some(idle) = &mut self.second_player {
             *idle += dt;
         }
-        self.keep_walking();
-        // A fighter gets out of a kick's way by himself; the dummy is there to be kicked.
-        let dummy = self.level() == Level::Dummy && !self.second_player_plays();
-        self.world.overlook_kicks(RIGHT, dummy);
         // The move the computer opponent makes, which has no buttons.
         let mut makes = [None; 2];
         if !self.second_player_plays() {
@@ -764,6 +755,7 @@ impl Game {
         // changes what they do.
         let mut moves: Vec<(usize, rp::Move)> = Vec::new();
         for fighter in [LEFT, RIGHT] {
+            let walk = self.told_to_walk(fighter);
             let acts = std::mem::take(&mut self.acts[fighter]);
             let pressed = |act: Act| acts[act.index()];
             let held = self.blocking[fighter];
@@ -794,13 +786,13 @@ impl Game {
                 _ => true,
             });
             moves.extend(
-                [block, step, strike, decided]
+                [block, step, walk, strike, decided]
                     .into_iter()
                     .flatten()
                     .map(|made| (fighter, made)),
             );
         }
-        // Each fighter is told at most of his block, a step and a strike.
+        // Each fighter is told at most of his block, a step, a walk and a strike.
         debug_assert!(moves.len() <= rp::MOVES_A_STEP);
         self.step_world(&moves);
         moves
@@ -1571,8 +1563,7 @@ mod tests {
         assert!(game.tiredness(LEFT) > 0.0, "the next fight tires nobody");
     }
 
-    /// The dummy takes kicks as it takes punches: it does not get out of their way, as
-    /// every fighter does by himself. Of six from where a kick lands, four or more hurt it.
+    /// The dummy takes kicks as it takes punches. Of six from where a kick lands, four or more hurt it.
     #[test]
     fn the_dummy_takes_kicks() {
         let hurt = std::thread::scope(|scope| {

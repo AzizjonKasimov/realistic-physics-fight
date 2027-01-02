@@ -383,6 +383,195 @@ fn print_rests() {
     }
 }
 
+/// What the other fighter does while the left one's player presses (`print_obeys`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum He {
+    Far,
+    Stands,
+    Punches,
+    Kicks,
+    Blocks,
+}
+
+/// What of it the left fighter did (`print_obeys`).
+#[derive(Clone, Default)]
+struct Obeyed {
+    /// How far he went the way that was held after each quarter of a second, in metres, until he fell.
+    went: Vec<f64>,
+    /// And how far the other went the same way by the end.
+    pushed: f64,
+    /// Seconds from the blow's key until its arm was straight or its foot was up, if it came out.
+    blow: Option<f64>,
+    fell: bool,
+}
+
+/// Whether the left fighter does what his player presses, and how soon: each key, and each walk held
+/// with a blow pressed half a second into it, while the other stands far off, stands before him,
+/// hammers his blows, or blocks. For a walk, how far it goes in each quarter of a second (metres a second); for
+/// a blow, how often it comes out within 0.7 s of its key (an arm straight, a foot at the height of
+/// a knee), and how soon.
+#[test]
+#[ignore = "prints whether he does what is pressed; run with --ignored --nocapture"]
+fn print_obeys() {
+    if let Ok(folder) = std::env::var("RP_AIS") {
+        rp::use_ais_from(std::path::Path::new(&folder)).expect("RP_AIS names a run's ais folder");
+    }
+    let tries = number("RP_BOUTS", 8.0) as u64;
+    let only = std::env::var("RP_KEYS").unwrap_or_default();
+    let all = [
+        ("RIGHT held", 1.0, None),
+        ("LEFT held", -1.0, None),
+        ("PUNCH", 0.0, Some(Act::Punch)),
+        ("KICK", 0.0, Some(Act::Kick)),
+        ("RIGHT held and PUNCH", 1.0, Some(Act::Punch)),
+        ("RIGHT held and KICK", 1.0, Some(Act::Kick)),
+        ("LEFT held and PUNCH", -1.0, Some(Act::Punch)),
+        ("LEFT held and KICK", -1.0, Some(Act::Kick)),
+    ];
+    for (name, way, blow) in all {
+        if !only.is_empty() && !only.split(',').any(|one| one.trim() == name) {
+            continue;
+        }
+        println!("{name}:");
+        let does = [He::Far, He::Stands, He::Punches, He::Kicks, He::Blocks];
+        let row: Vec<Obeyed> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (does.iter())
+                .flat_map(|&he| (0..tries).map(move |seed| (he, seed)))
+                .map(|(he, seed)| scope.spawn(move || obeys(seed, he, way, blow)))
+                .collect();
+            (handles.into_iter())
+                .map(|handle| handle.join().expect("a try went wrong"))
+                .collect()
+        });
+        for (he, played) in does.iter().zip(row.chunks(tries as usize)) {
+            let mut told = Vec::new();
+            if way != 0.0 {
+                let went: Vec<String> = (0..6)
+                    .map(|at| {
+                        let mut here: Vec<f64> = (played.iter())
+                            .filter_map(|one| one.went.get(at))
+                            .copied()
+                            .collect();
+                        if here.is_empty() {
+                            "-".to_string()
+                        } else {
+                            format!("{:.2}", self::at(&mut here, 0.5))
+                        }
+                    })
+                    .collect();
+                let mut pushed: Vec<f64> = played.iter().map(|one| one.pushed).collect();
+                told.push(format!(
+                    "went {} m by each quarter of a second, the other {:.2}",
+                    went.join(" "),
+                    self::at(&mut pushed, 0.5)
+                ));
+            }
+            if blow.is_some() {
+                let mut came: Vec<f64> = played.iter().filter_map(|one| one.blow).collect();
+                let of = came.len();
+                let soon = if came.is_empty() {
+                    f64::NAN
+                } else {
+                    self::at(&mut came, 0.5)
+                };
+                told.push(format!("{of} of {tries} blows came out, after {soon:.2} s"));
+            }
+            let fell = played.iter().filter(|one| one.fell).count();
+            println!("  he {he:?}: {}; fell {fell} times", told.join("; "));
+        }
+    }
+}
+
+/// One try of `print_obeys`.
+fn obeys(seed: u64, he: He, way: f64, blow: Option<Act>) -> Obeyed {
+    let easy = rp::Materials {
+        // (Nobody goes out: what is asked is whether he does as he is told.)
+        knockout_turn: 1.0e6,
+        ..rp::Materials::default()
+    };
+    let mut game = Game::with(1 + seed, Level::Normal, one_round(60.0), easy);
+    let wanted = if he == He::Far { 1.05 } else { 0.60 };
+    for step in 0..70 + 2 * 60 + 5 * seed as usize {
+        game.second_player_joins();
+        let off = game.apart() - wanted;
+        let walks = step > 70 && off.abs() > 0.06;
+        // (Each from his own side, so that there is floor behind both.)
+        game.walk(
+            RIGHT,
+            walks && off > 0.0 && game.stands(RIGHT) > 0.3,
+            walks && off < 0.0,
+        );
+        game.walk(LEFT, false, walks && off > 0.0 && game.stands(LEFT) < -0.3);
+        game.step();
+    }
+    let height = rp::world_frame().height;
+    let metres = 1.75 / height;
+    // (Hips and feet, whose bones are more than one each.)
+    let stands = |game: &Game, body: u8| {
+        let of = |part: rp::BonePart| {
+            let bones: Vec<f64> = (game.world.bones().iter())
+                .filter(|bone| bone.body == body && bone.part == part && !bone.splinter)
+                .map(|bone| 0.5 * (bone.a.x + bone.b.x))
+                .collect();
+            mean(&bones)
+        };
+        (of(rp::BonePart::Pelvis) + 2.0 * of(rp::BonePart::Foot)) / 3.0 * metres
+    };
+    let came_out = |game: &Game, blow: Act| {
+        let bones: Vec<_> = (game.world.bones().iter())
+            .filter(|bone| bone.body == 0 && !bone.splinter)
+            .collect();
+        let long = |bone: &rp::BoneSegment| (bone.b.x - bone.a.x).hypot(bone.b.y - bone.a.y);
+        if blow == Act::Kick {
+            let floor = game.world.floor_y();
+            return (bones.iter().filter(|bone| bone.part == rp::BonePart::Foot))
+                .any(|foot| floor - foot.a.y.max(foot.b.y) > 0.20 * height);
+        }
+        let of = |part| bones.iter().filter(move |bone| bone.part == part);
+        of(rp::BonePart::Hand).any(|hand| {
+            let arm = |part| of(part).find(|bone| bone.limb == hand.limb);
+            let (Some(upper), Some(fore)) =
+                (arm(rp::BonePart::UpperArm), arm(rp::BonePart::Forearm))
+            else {
+                return false;
+            };
+            let straight = (hand.b.x - upper.a.x).hypot(hand.b.y - upper.a.y);
+            straight > 0.88 * (long(upper) + long(fore) + long(hand))
+        })
+    };
+    let from = [0, 1].map(|body| stands(&game, body));
+    let mut out = Obeyed::default();
+    let key = if way == 0.0 { 0 } else { 30 };
+    for step in 0..90 + key {
+        game.second_player_joins();
+        game.walk(LEFT, way < 0.0, way > 0.0);
+        if let Some(blow) = blow.filter(|_| step == key) {
+            game.press(LEFT, blow);
+        }
+        match he {
+            He::Punches if step % 20 == 0 => game.press(RIGHT, Act::Punch),
+            He::Kicks if step % 20 == 0 => game.press(RIGHT, Act::Kick),
+            He::Blocks => game.block(RIGHT, true),
+            _ => {}
+        }
+        game.step();
+        out.fell |= game.world.fighter_fallen(LEFT);
+        if out.fell {
+            break;
+        }
+        if (step + 1) % 15 == 0 {
+            out.went.push(way * (stands(&game, 0) - from[0]));
+            out.pushed = way * (stands(&game, 1) - from[1]);
+        }
+        if let Some(blow) = blow.filter(|_| step >= key && step < key + 42 && out.blow.is_none()) {
+            if came_out(&game, blow) {
+                out.blow = Some((step + 1 - key) as f64 / 60.0);
+            }
+        }
+    }
+    out
+}
+
 /// What the left fighter's player does over the right one, knocked down by a punch, in the
 /// eight seconds after: RIGHT held, LEFT held, away from him, PUNCH hammered, or KICK hammered. Each line tells
 /// when he got past, whether he fell, what landed, and every half second where each of
