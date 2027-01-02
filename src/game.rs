@@ -889,14 +889,17 @@ impl Game {
     /// Takes in what the last step sounded and felt like, `knocked_down` having
     /// been knocked down in it, until the screen shows it (`take_sensed`).
     fn sense(&mut self, knocked_down: Option<usize>) {
-        let (mut touched, mut feels) = (None, Vec::new());
+        let (mut touches, mut feels) = (Vec::new(), Vec::new());
         for punch in self.world.landed_punches() {
             if felt(punch) {
                 feels.extend([Feel::Landed(punch.by), Feel::Hit(punch.on)]);
-                let at = self.stepped as f64 - 1.0 + punch.at;
-                touched = Some(touched.map_or(at, |first: f64| first.min(at)));
+                touches.push(self.stepped as f64 - 1.0 + punch.at);
             }
         }
+        // Of two blows that land in one step, the first, or the one the picture went back for:
+        // in slow motion the two are a tenth of a second apart.
+        let shown = (self.impact.touches()).filter(|touch| touches.contains(touch));
+        let touched = shown.or(touches.into_iter().reduce(f64::min));
         feels.extend(knocked_down.map(Feel::Down));
         let heard = if self.live {
             self.foley.hear(&self.world)
@@ -932,8 +935,14 @@ impl Game {
 
     /// Goes back to just before `hit`, to show it slowly from there: to
     /// `FROM_BEFORE` steps before its fist touched, or to where the punch set
-    /// off if it was quicker than that.
+    /// off if it was quicker than that. Now and then one turns out hard only two steps after it
+    /// landed, when the screen, a step behind the world, is past its touch: seen again from before
+    /// it, it was there twice. It goes on slowly from where it is.
     fn go_back(&mut self, hit: &Hit) {
+        if self.stepped as f64 - 2.0 > hit.touched {
+            self.impact.show(hit, false);
+            return;
+        }
         #[cfg(test)]
         self.rewind.must_come_to(&self.world);
         let kept = self.rewind.back(hit.by, self.stepped);
@@ -1301,9 +1310,9 @@ mod tests {
 
     /// A knockdown stops nothing. The player's punch knocks the other fighter
     /// out, which both players' controllers feel; the player, who never lets go
-    /// of its punch, goes on punching over it, stays where it stands, and now
-    /// and then lands one while it gets up (about one a knockdown); and the
-    /// clock runs on. It is up again within fifteen seconds in five of six
+    /// of its punch, walks up to where it lies and goes on punching there, never
+    /// back from it (he drifted back until 2027-01-02), and lands about two a
+    /// knockdown; and the clock runs on. It is up again within fifteen seconds in five of six
     /// knockdowns at least, each punch thrown a moment later than the last.
     #[test]
     fn a_knockdown_does_not_stop_the_fight() {
@@ -1322,10 +1331,14 @@ mod tests {
             up >= 5,
             "it was up again after {up} of 6 knockdowns: {seen:?}"
         );
-        assert!(landed > 0, "no punch landed on a fighter down: {seen:?}");
+        assert!(
+            landed >= 6,
+            "{landed} punches landed on fighters who were down: {seen:?}"
+        );
         for seen in &seen {
+            // (He has to walk up to him first.)
             assert!(
-                seen.thrown >= 6,
+                seen.thrown >= 4,
                 "the player hardly punched while it was down: {seen:?}"
             );
         }
@@ -1397,11 +1410,11 @@ mod tests {
             game.outcome().is_none() && (clock - passed).abs() < 0.05,
             "{clock:.2} s passed on the clock in {passed:.2}"
         );
-        // Each punch leans him in, and hammering them keeps him there: a second after the
-        // last he is back where he stood, for nothing else moved him.
+        // He walked up to him to punch him where he lay, and a second after the last punch he
+        // stands before him: he never went back from him, nor on past him.
         steps(&mut game, 60);
         assert!(
-            (game.stands(LEFT) - stood).abs() < STEP,
+            game.stands(LEFT) > stood - STEP && game.stands(LEFT) < game.stands(RIGHT),
             "the player went from {stood:.2} to {:.2} by itself, {:.2} from the other, {:?}",
             game.stands(LEFT),
             game.apart(),

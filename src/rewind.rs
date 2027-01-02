@@ -236,7 +236,12 @@ mod tests {
                 }
             }
             match game.impact.showing() {
-                Some(Kind::Out) => hits.last_mut().expect("a knockout was cut to").out = true,
+                // (None where the picture did not go back for it: `Game::go_back`.)
+                Some(Kind::Out) => {
+                    if let Some(hit) = hits.last_mut() {
+                        hit.out = true;
+                    }
+                }
                 Some(Kind::Kick) => hits.last_mut().expect("a kick was cut to").kick = true,
                 _ => {}
             }

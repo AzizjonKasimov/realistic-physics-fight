@@ -367,7 +367,7 @@ mod tests {
         bells
     }
 
-    /// Three rounds of thirty seconds with ten between, then a decision for the
+    /// Three rounds of thirty seconds with five between, then a decision for the
     /// fighter who landed more clean punches: a punch on a leg does
     /// not count.
     #[test]
@@ -381,16 +381,16 @@ mod tests {
         ];
         // A step either way: the clock counts down a sixtieth at a time.
         let near = |step: usize, wanted: usize| step.abs_diff(wanted) <= 1;
-        let bells = play(&mut bout, 40.5, &first);
+        let bells = play(&mut bout, 35.5, &first);
         assert!(
             matches!(bells[..], [(over, Bell::RoundOver(1)), (begins, Bell::RoundBegins(2))]
-                if near(over, 1799) && near(begins, 2399)),
+                if near(over, 1799) && near(begins, 2099)),
             "{bells:?}"
         );
         assert_eq!(bout.clean_in(1), [1, 2]);
         play(
             &mut bout,
-            40.0,
+            35.0,
             &[punch(0, rp::Struck::Head), punch(0, rp::Struck::Body)],
         );
         assert_eq!(bout.clean(), [3, 2]);
