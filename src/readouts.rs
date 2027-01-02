@@ -309,7 +309,7 @@ fn print_in_one_another() {
 }
 
 /// What the left fighter's player does over the right one, knocked down by a punch, in the
-/// eight seconds after: RIGHT held, PUNCH hammered, or KICK hammered. Each line tells
+/// eight seconds after: RIGHT held, LEFT held, away from him, PUNCH hammered, or KICK hammered. Each line tells
 /// when he got past, whether he fell, what landed, and every half second where each of
 /// them is (`v` one who is down).
 #[test]
@@ -318,7 +318,7 @@ fn print_over_one_down() {
     if let Ok(folder) = std::env::var("RP_AIS") {
         rp::use_ais_from(std::path::Path::new(&folder)).expect("RP_AIS names a run's ais folder");
     }
-    for pressed in [Act::Right, Act::Punch, Act::Kick] {
+    for pressed in [Act::Right, Act::Left, Act::Punch, Act::Kick] {
         let tries: Vec<String> = std::thread::scope(|scope| {
             let handles: Vec<_> = (0..number("RP_BOUTS", 4.0) as usize)
                 .map(|wait| scope.spawn(move || over_one_down(pressed, 7 * wait)))
@@ -371,6 +371,7 @@ fn over_one_down(pressed: Act, wait: usize) -> String {
         game.second_player_joins();
         match pressed {
             Act::Right => game.walk(LEFT, false, past.is_none()),
+            Act::Left => game.walk(LEFT, true, false),
             act => game.press(LEFT, act),
         }
         game.step();
