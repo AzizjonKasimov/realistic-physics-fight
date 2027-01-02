@@ -508,7 +508,6 @@ impl Impact {
 
     /// When the fist of the hard hit being shown touches, in steps of the
     /// fight, while the screen has not come to it.
-    #[cfg(test)]
     pub fn touches(&self) -> Option<f64> {
         self.shown.and_then(|shown| shown.touches)
     }
