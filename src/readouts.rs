@@ -7,14 +7,14 @@
 //! `print_sameness` (how much one fight differs from the next),
 //! `print_steps` (how far and how fast a step held carries a fighter), and
 //! `print_over_one_down` (what a player does to a man he has knocked down by holding
-//! RIGHT, or by hammering PUNCH or KICK), both with `RP_AIS` for a training run's
-//! AIs. `RP_BOUTS=N` plays N seeds of each (default 4), of `RP_SECONDS=S` (default
+//! RIGHT or LEFT, or by hammering PUNCH or KICK), both with `RP_AIS` for a training run's
+//! AIs, and `print_rests` (where both fighters are as a rest between rounds ends). `RP_BOUTS=N` plays N seeds of each (default 4), of `RP_SECONDS=S` (default
 //! 60).
 
 use realistic_physics as rp;
 use rp::scenarios::SCENARIO_WIDTH;
 
-use crate::bout::Rules;
+use crate::bout::{Rules, Stage};
 use crate::controls::Act;
 use crate::game::{Game, LEFT, RIGHT};
 use crate::hud::Layout;
@@ -308,6 +308,81 @@ fn print_in_one_another() {
     }
 }
 
+/// How each rest between two rounds ends, in bouts of three rounds of `RP_SECONDS` (20) against
+/// the normal opponent: how soon both were home, and how many were still down or on their way as
+/// the next round began.
+#[test]
+#[ignore = "prints how the rests between rounds end; run with --ignored --nocapture"]
+fn print_rests() {
+    let rules = Rules {
+        round_seconds: number("RP_SECONDS", 20.0),
+        ..Rules::default()
+    };
+    let players = [
+        Player::Boxer,
+        Player::Presser,
+        Player::Kicker,
+        Player::Guarded,
+    ];
+    let bouts = bouts(&[Level::Normal], &players, 6);
+    let told: Vec<Vec<(f64, [f64; 2], [bool; 2], [bool; 2])>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (bouts.iter())
+            .map(|&(who, level, player, seed)| {
+                scope.spawn(move || {
+                    let materials = rp::Materials::default();
+                    let game = Game::against(who, seed, level, rules, materials);
+                    let corners = [LEFT, RIGHT].map(|fighter| game.stands(fighter));
+                    // (Of the rest under way: seconds into it since both have been home, who was down at
+                    // the bell, and who is now.)
+                    let mut rest: Option<(f64, Option<f64>, [bool; 2])> = None;
+                    let mut told = Vec::new();
+                    watch_bout(game, player, seed, 200.0, |game| {
+                        let down = [LEFT, RIGHT].map(|fighter| game.world.fighter_fallen(fighter));
+                        let crossed = game.stands(LEFT) > game.stands(RIGHT);
+                        let off = [LEFT, RIGHT].map(|fighter| {
+                            let home = corners[if crossed { 1 - fighter } else { fighter }];
+                            (game.stands(fighter) - home).abs()
+                        });
+                        if matches!(game.bout.stage(), Stage::Break(_)) {
+                            let (since, home, at_bell) = rest.unwrap_or((0.0, None, down));
+                            let both = off.iter().all(|&off| off < 0.25) && down == [false; 2];
+                            let home = if both { home.or(Some(since)) } else { None };
+                            rest = Some((since + 1.0 / 60.0, home, at_bell));
+                        } else if let Some((_, home, at_bell)) = rest.take() {
+                            told.push((home.unwrap_or(f64::INFINITY), off, at_bell, down));
+                        }
+                    });
+                    told
+                })
+            })
+            .collect();
+        (handles.into_iter())
+            .map(|handle| handle.join().expect("a bout played through"))
+            .collect()
+    });
+    let rests: Vec<_> = told.into_iter().flatten().collect();
+    let (mut home, late): (Vec<f64>, Vec<f64>) =
+        (rests.iter().map(|rest| rest.0)).partition(|home| home.is_finite());
+    println!(
+        "{} rests of {:.0} s: both home in {}, after {:.1} s at the middle and {:.1} s at the latest; not in {}",
+        rests.len(),
+        rules.break_seconds,
+        home.len(),
+        at(&mut home, 0.5),
+        at(&mut home, 1.0),
+        late.len()
+    );
+    let lay = (rests.iter().flat_map(|rest| rest.2))
+        .filter(|&down| down)
+        .count();
+    println!("{lay} lay on the floor at the bell");
+    for (_, off, at_bell, down) in rests.iter().filter(|rest| rest.0.is_infinite()) {
+        println!(
+            "  as the next began {off:.2?} from home, down {down:?}; down at the bell {at_bell:?}"
+        );
+    }
+}
+
 /// What the left fighter's player does over the right one, knocked down by a punch, in the
 /// eight seconds after: RIGHT held, LEFT held, away from him, PUNCH hammered, or KICK hammered. Each line tells
 /// when he got past, whether he fell, what landed, and every half second where each of
@@ -366,8 +441,8 @@ fn over_one_down(pressed: Act, wait: usize) -> String {
     let limit = rp::Materials::default().knockout_turn.to_string();
     game.world.set_setting("knockout_turn", &limit).unwrap();
     let (mut past, mut fell, mut told) = (None, false, Vec::new());
-    let mut landed = 0;
-    for step in 0..8 * 60 {
+    let (mut landed, mut out_again, mut was_out, mut lay) = (0, 0, true, 0);
+    for step in 0..(60.0 * number("RP_SECONDS", 8.0)) as usize {
         game.second_player_joins();
         match pressed {
             Act::Right => game.walk(LEFT, false, past.is_none()),
@@ -376,6 +451,10 @@ fn over_one_down(pressed: Act, wait: usize) -> String {
         }
         game.step();
         fell |= game.world.fighter_fallen(LEFT);
+        let out = game.world.knocked_out(RIGHT);
+        out_again += usize::from(out && !was_out);
+        was_out = out;
+        lay += usize::from(game.world.fighter_fallen(RIGHT));
         landed += game
             .judge
             .landed()
@@ -398,10 +477,12 @@ fn over_one_down(pressed: Act, wait: usize) -> String {
         }
     }
     format!(
-        "  past after {}, {}, {} landed; {}",
+        "  past after {}, {}, {} landed, {} put him out again, he lay for {:.1} s; {}",
         past.map_or("-".to_string(), |past| format!("{past:.1} s")),
         if fell { "FELL" } else { "on his feet" },
         landed,
+        out_again,
+        lay as f64 / 60.0,
         told.join(" ")
     )
 }

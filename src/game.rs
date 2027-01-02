@@ -1450,14 +1450,15 @@ mod tests {
 
     /// Between rounds each fighter goes back to its own corner, though the fight
     /// has gone to one side: the left one has driven the right one to its ropes by
-    /// the bell, and stands on that side of the ring's middle itself. Home, he stands there:
-    /// from the fifth second of the rest on neither takes a step.
+    /// the bell, and stands on that side of the ring's middle itself. They are home within the
+    /// game's rest, and stand there: in a rest as long as it was until 2027-01-02, ten seconds,
+    /// neither takes a step from the fifth on.
     #[test]
     fn a_rest_takes_both_fighters_back_to_their_own_corners() {
         let rules = Rules {
             rounds: 2,
             round_seconds: 12.0,
-            ..Rules::default()
+            break_seconds: 10.0,
         };
         let mut game = between_two(rules, rp::Materials::default());
         let corners = [LEFT, RIGHT].map(|fighter| game.stands(fighter));
@@ -1496,7 +1497,7 @@ mod tests {
              second, and whether each is down: {way:.2?}"
         );
         assert!(
-            home_after.is_some_and(|steps| steps < 7 * 60),
+            home_after.is_some_and(|steps| f64::from(steps) < Rules::default().break_seconds * 60.0),
             "from {at_the_bell:?} they went to {stands:?}, not to {corners:?}, home after {home_after:?} steps"
         );
         assert_eq!(

@@ -131,6 +131,7 @@ impl Level {
                 press: 0.25,
                 kicks: 0.4,
                 kick_gap: (4.0, 7.0),
+                over_him: 1,
             },
             Level::Normal => Traits {
                 reaction: (0.20, 0.32),
@@ -147,6 +148,7 @@ impl Level {
                 press: 0.5,
                 kicks: 0.75,
                 kick_gap: (2.5, 4.5),
+                over_him: 2,
             },
             Level::Hard => Traits {
                 reaction: (0.14, 0.22),
@@ -163,6 +165,7 @@ impl Level {
                 press: 0.8,
                 kicks: 1.0,
                 kick_gap: (1.5, 3.0),
+                over_him: 3,
             },
         }
     }
@@ -210,12 +213,16 @@ struct Traits {
     /// longest, in seconds.
     kicks: f64,
     kick_gap: (f64, f64),
+    /// How many kicks it gives the other fighter each time he is down, before it steps back from
+    /// him and lets him get up. Kicked on for as long as he lay there, a player did for up to
+    /// 17 of a round's 30 seconds (2027-01-02, in bouts on normal).
+    over_him: u32,
 }
 
 /// Farther apart than this, in body heights between where their feet stand,
 /// the fighters' punches fall short: from here on hardly one in five landed
 /// (2026-12-21). The fists of the AI that kicks, blocks and punches with the arm it picks
-/// land from 0.66 and 0.64, at 8 m/s and more from 0.61 (the engine's `print_reach`,
+/// land from 0.65 and 0.63, the cross at 16 m/s and more (the engine's `print_reach`,
 /// 2027-01-02), not from 0.59 and 0.56: at 0.56 here, nearly half of the hits on an
 /// opponent came from where it thought itself out of reach. Measure it anew for each new AI.
 pub const REACH: f64 = 0.62;
@@ -275,11 +282,14 @@ const TIRED: f64 = 0.075;
 /// How many steps of what it saw it remembers: more than its slowest
 /// reaction.
 const MEMORY: usize = 40;
-/// How near his middle it goes to one who is down, in body heights, from where a kick
-/// lands on him as he lies, and how long it waits over him between its blows, at the
-/// least, as a share of its level's own wait.
-const OVER_HIM: f64 = 0.45;
+/// How near his middle it goes to one who is down, in body heights, before it kicks him, and
+/// how long it waits over him between its blows, at the
+/// least, as a share of its level's own wait. (From there on its fighter goes by himself where
+/// a kick reaches one who lies on the floor, 0.58: the engine's `World::goes_there_first`.)
+const OVER_HIM: f64 = 0.70;
 const OVER_HIM_WAIT: f64 = 0.8;
+/// How far from his middle it stands to let him get up.
+const ROOM_TO_RISE: f64 = 1.10;
 /// How much likelier it kicks at one who blocks than in place of a punch, and how long it
 /// waits for him to open up where it does, the shortest and the longest, in seconds.
 const KICKS_A_BLOCK: f64 = 1.5;
@@ -497,6 +507,8 @@ pub struct Opponent {
     covered: f64,
     /// Seconds until it attacks on its own, in reach.
     attack_in: f64,
+    /// How often it has kicked the other fighter since he went down.
+    kicks_over_him: u32,
     /// Seconds until it may next decide to keep its block up.
     guard_in: f64,
     /// How much the other fighter has punched lately, a punch counting one
@@ -539,6 +551,7 @@ impl Opponent {
             plan: Vec::new(),
             covered: 0.0,
             attack_in: 0.0,
+            kicks_over_him: 0,
             guard_in: 0.0,
             pressure: 0.0,
             kicked_at: 0.0,
@@ -1062,6 +1075,7 @@ impl Opponent {
         if seen.low {
             return self.over_him(dt, seen);
         }
+        self.kicks_over_him = 0;
         if seen.apart > REACH {
             let flurry = self.makes_room_for(seen);
             let often = if flurry { KICKS_A_FLURRY } else { 1.0 };
@@ -1166,8 +1180,13 @@ impl Opponent {
     }
 
     /// The other lies on the floor, or is on his way there, or up: it walks up to where he lies,
-    /// and kicks him there as its time to attack comes.
+    /// and kicks him there as its time to attack comes, a few times (`Traits::over_him`), and then
+    /// steps back and lets him get up.
     fn over_him(&mut self, dt: f64, seen: Sight) -> Option<Move> {
+        if self.kicks_over_him >= self.traits.over_him {
+            let near = seen.middle < ROOM_TO_RISE;
+            return (near && self.chance(dt / CROWDED_SECONDS)).then_some(Move::StepOut);
+        }
         if seen.middle > OVER_HIM {
             return self.chance(dt / CROWDED_SECONDS).then_some(Move::StepIn);
         }
@@ -1175,6 +1194,7 @@ impl Opponent {
             return None;
         }
         self.attack_in = OVER_HIM_WAIT * self.between(self.traits.attack_gap);
+        self.kicks_over_him += 1;
         Some(Move::Kick)
     }
 
@@ -1626,8 +1646,8 @@ mod tests {
 
     /// At a fighter whose head is down by the floor it throws no punch: it walks up to
     /// where he lies and kicks him there, more often the harder its level, but for the plain
-    /// one, who never kicks; and as the head comes up it punches again, more often than not
-    /// within a second and a half.
+    /// one, who never kicks; after a few kicks it steps back from him; and as the head comes up
+    /// it punches again, more often than not within a second and a half.
     #[test]
     fn it_kicks_one_who_lies_there_and_punches_as_he_comes_up() {
         let low = |middle: f64| Sight {
@@ -1648,17 +1668,20 @@ mod tests {
                 let made = watch(level, seed, &sights);
                 let (over, after) = made.split_at(240);
                 assert_eq!(acts(over), [], "{level:?} {seed}");
+                let share = level.traits().over_him as usize;
                 punched += usize::from(acts(after).contains(&Move::Punch));
                 let who = style::ALL[seed as usize % style::ALL.len()];
                 let did = acts(&watch_him(level, who, seed, &vec![low(0.40); 240], |_| {
                     None
                 }));
+                let (kicks_now, then) = did.split_at(did.len().min(share));
                 assert!(
-                    did.iter().all(|&act| act == Move::Kick),
-                    "{}: {did:?}",
+                    kicks_now.iter().all(|&act| act == Move::Kick)
+                        && then.iter().all(|&act| act == Move::StepOut),
+                    "{}: no more than {share} kicks, {did:?}",
                     who.name
                 );
-                kicked += did.len();
+                kicked += kicks_now.len();
                 let far = acts(&watch_him(level, who, seed, &vec![low(0.80); 240], |_| {
                     None
                 }));

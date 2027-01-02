@@ -39,7 +39,7 @@
 //!                   bout trial plays unless given
 //! --rounds N        how many rounds the bout has (default 3)
 //! --round-seconds S how long a round lasts (default 60), and the rest
-//! --break-seconds S between two (default 10): shorter for films of a
+//! --break-seconds S between two (default 5): shorter for films of a
 //!                   whole bout
 //! --touch           draw the buttons as on a touch screen
 //! --sandbox         show the Sandbox button, as the browser version does

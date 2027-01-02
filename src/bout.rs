@@ -1,4 +1,4 @@
-//! A bout: three rounds of thirty seconds each, with ten seconds between them,
+//! A bout: three rounds of thirty seconds each, with five seconds between them,
 //! the fighters back in their corners. Only its last bell ends it. A fighter
 //! knocked down or out stops nothing: the engine's fighters get up on their
 //! own (`rp::World::fighter_fallen`), and meanwhile the other may go on
@@ -104,12 +104,13 @@ pub struct Rules {
 impl Default for Rules {
     /// Three rounds of thirty seconds. They were a minute long while a referee
     /// stopped the fight for his counts; now that nothing stops it, "1 minute per
-    /// each round is too long" (the user, 2026-12-29).
+    /// each round is too long" (the user, 2026-12-29). And five seconds between two, ten
+    /// until 2027-01-02: "Let's wait just maximum 5 seconds. 10 seconds feels too much."
     fn default() -> Rules {
         Rules {
             rounds: 3,
             round_seconds: 30.0,
-            break_seconds: 10.0,
+            break_seconds: 5.0,
         }
     }
 }

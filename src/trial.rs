@@ -6,7 +6,7 @@
 //! level that fights back against every scripted player and prints a table;
 //! `RP_BOUTS=N` plays N seeds of each (default 2), `RP_ROUND=S` makes the
 //! bouts' rounds S seconds long (default 30), `RP_ROUNDS=N` plays N of them
-//! with the game's ten seconds' rest between (default 1), and `RP_LEVEL` /
+//! with the game's five seconds' rest between (default 1), and `RP_LEVEL` /
 //! `RP_PLAYER` / `RP_SEED` keep one level (`dummy` too, a free fight as long
 //! as the bout would be), player, or seed. Each bout is against one of the
 //! game's opponents in their turn (`style.rs`); `RP_STYLE` keeps one, or the
