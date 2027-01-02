@@ -829,7 +829,7 @@ impl Game {
             // stance working them all the while, and by the third round the
             // punches hurt nobody (2026-12-22).
             let seconds = dt * BOXERS_BREAK / self.bout.rules.break_seconds;
-            self.rest_arms(seconds);
+            self.rest(seconds);
             told.rest = Some(seconds);
         }
         if [LEFT, RIGHT].iter().any(|&f| self.world.knocked_out(f)) {
@@ -873,10 +873,12 @@ impl Game {
         self.impact.watch(&self.world, self.stepped)
     }
 
-    /// Both fighters' arms rest as `seconds` on the stool would rest them.
-    fn rest_arms(&mut self, seconds: f64) {
+    /// Both fighters' arms rest as `seconds` on the stool would rest them, and one who lies there knocked
+    /// out comes to: he has to be in his corner before the next round.
+    fn rest(&mut self, seconds: f64) {
         for fighter in [LEFT, RIGHT] {
             self.world.rest_arms(fighter, seconds);
+            self.world.rouse(fighter);
         }
     }
 
@@ -919,7 +921,7 @@ impl Game {
         };
         self.move_on(&told.moves);
         if let Some(seconds) = told.rest {
-            self.rest_arms(seconds);
+            self.rest(seconds);
         }
         self.sense(told.knocked_down);
         #[cfg(test)]
@@ -1036,30 +1038,21 @@ mod tests {
         game
     }
 
-    /// The player walks in on the other fighter, a step pressed every half
-    /// second, until it stops short of it, the distance read only between
-    /// steps: read during one, with the step counted as taken, a fighter
-    /// read 0.55 apart and stood 0.65 once its step was over.
+    /// The player walks in on the other fighter, his step's key held until his blows
+    /// reach him, and then stands there for a second. (Steps pressed one after another
+    /// take him on into the other, whom he then pushes back.)
     fn walk_in(game: &mut Game) {
         // The AI takes the fighters after a second standing in their stance.
         steps(game, 70);
-        for _ in 0..16 {
-            let stepping = game
-                .world
-                .fighter_doing(LEFT)
-                .is_some_and(|doing| doing.step.is_some());
+        for _ in 0..240 {
             if game.apart() < REACH - 0.04 {
-                if !stepping {
-                    break;
-                }
-                // Near enough already: let the step end rather than press
-                // another.
-            } else {
-                game.press(LEFT, Act::Right);
+                break;
             }
-            steps(game, 30);
+            game.walk(LEFT, false, true);
+            steps(game, 1);
             game.second_player_joins();
         }
+        game.walk(LEFT, false, false);
         steps(game, 60);
         game.second_player_joins();
     }
@@ -1224,7 +1217,8 @@ mod tests {
 
     /// A fighter steps back no further than the ring's edge, give or take
     /// what its feet land off the place a step aims for (0.82 of 0.80 body
-    /// heights), and forward no nearer the other than it has room to punch.
+    /// heights); and forward he comes chest to chest with the other and pushes him back, and
+    /// neither of them out of the ring.
     #[test]
     fn the_ring_and_the_other_fighter_bound_a_fighters_steps() {
         let mut game = between_two(Rules::default(), rp::Materials::default());
@@ -1256,9 +1250,10 @@ mod tests {
             steps(&mut game, 90);
             game.second_player_joins();
         }
+        let other = (game.world.fighter_stands(RIGHT).unwrap() - middle) / height;
         assert!(
-            (CROWDED..REACH - 0.02).contains(&game.apart()),
-            "stepping in eight times, the fighters stand {:.2} body heights apart",
+            game.apart() < CROWDED && out(&game) < 0.0 && other < RING_HALF + 0.12,
+            "stepping in eight times, the fighters stand {:.2} body heights apart, the other {other:.2} from the middle",
             game.apart()
         );
     }
@@ -1338,10 +1333,11 @@ mod tests {
         }
     }
 
-    /// What came of punching on over a fighter knocked down: the punches thrown
+    /// What came of punching on over a fighter knocked down: for how many seconds it lay there, the punches thrown
     /// while it was down, how many landed on it, and whether it got up.
     #[derive(Debug)]
     struct OverOneDown {
+        lay: f64,
         thrown: u32,
         landed: u32,
         up: bool,
@@ -1373,6 +1369,7 @@ mod tests {
             "the knockdown was not felt"
         );
         let mut seen = OverOneDown {
+            lay: 0.0,
             thrown: 0,
             landed: 0,
             up: false,
@@ -1396,6 +1393,7 @@ mod tests {
             seen.thrown += u32::from(age < last_age);
             last_age = age;
             seen.landed += game.world.landed_punches().len() as u32;
+            seen.lay += game.world.materials().fixed_dt;
         }
         // A step more was made since the knockout.
         let passed = f64::from(waited + 1) / 60.0;

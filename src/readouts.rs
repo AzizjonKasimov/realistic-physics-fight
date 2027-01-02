@@ -582,14 +582,22 @@ fn obeys(seed: u64, he: He, way: f64, blow: Option<Act>) -> Obeyed {
 /// What the left fighter's player does over the right one, knocked down by a punch, in the
 /// eight seconds after: RIGHT held, LEFT held, away from him, PUNCH hammered, or KICK hammered. Each line tells
 /// when he got past, whether he fell, what landed, and every half second where each of
-/// them is (`v` one who is down).
+/// them is (`v` one who is down). He lies limp for `RP_LIES` seconds (3; 2 to 5 in a fight), and `RP_ONLY=Kick`
+/// tries that key alone.
 #[test]
 #[ignore = "prints what a player does over a man who is down; run with --ignored --nocapture"]
 fn print_over_one_down() {
     if let Ok(folder) = std::env::var("RP_AIS") {
         rp::use_ais_from(std::path::Path::new(&folder)).expect("RP_AIS names a run's ais folder");
     }
-    for pressed in [Act::Right, Act::Left, Act::Punch, Act::Kick] {
+    let only = std::env::var("RP_ONLY").ok();
+    for pressed in [Act::Right, Act::Left, Act::Punch, Act::Body, Act::Kick] {
+        if only
+            .as_ref()
+            .is_some_and(|only| *only != format!("{pressed:?}"))
+        {
+            continue;
+        }
         let tries: Vec<String> = std::thread::scope(|scope| {
             let handles: Vec<_> = (0..number("RP_BOUTS", 4.0) as usize)
                 .map(|wait| scope.spawn(move || over_one_down(pressed, 7 * wait)))
@@ -605,8 +613,11 @@ fn print_over_one_down() {
 
 /// One try of `print_over_one_down`, the punch thrown `wait` steps later than it might be.
 fn over_one_down(pressed: Act, wait: usize) -> String {
+    // (For the 20 seconds and more that he lay here until 2027-01-03, a quick walk up to him looked better than it is.)
     let easy = rp::Materials {
         knockout_turn: 10.0,
+        knockout_seconds: number("RP_LIES", 3.0),
+        knockout_more_seconds: 0.0,
         ..rp::Materials::default()
     };
     let mut game = Game::with(1 + wait as u64, Level::Normal, one_round(60.0), easy);

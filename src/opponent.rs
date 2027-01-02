@@ -124,7 +124,7 @@ impl Level {
                 cover_up: 0.35,
                 storm_cover: 0.5,
                 guard: 0.12,
-                attack_gap: (1.0, 2.2),
+                attack_gap: (1.5, 3.0),
                 combo: 0.10,
                 counter_gap: (1.6, 3.0),
                 outlast: 0.15,

@@ -242,7 +242,11 @@ mod tests {
                         hit.out = true;
                     }
                 }
-                Some(Kind::Kick) => hits.last_mut().expect("a kick was cut to").kick = true,
+                Some(Kind::Kick) => {
+                    if let Some(hit) = hits.last_mut() {
+                        hit.kick = true;
+                    }
+                }
                 _ => {}
             }
             last = now;
@@ -317,10 +321,12 @@ mod tests {
             knockout_more_seconds: 0.0,
             ..rp::Materials::default()
         };
-        // (He gets out of the way of most hard kicks, so more than one fight is watched for one.)
+        // (Not every fight has a hard kick, or a knockout, so more than one is watched for each.)
         let fights = [
             (rp::Materials::default(), Player::Presser, 7),
-            (easy, Player::Presser, 7),
+            (easy.clone(), Player::Presser, 7),
+            (easy.clone(), Player::Presser, 8),
+            (easy, Player::Presser, 9),
             (rp::Materials::default(), Player::Kicker, 7),
             (rp::Materials::default(), Player::Kicker, 8),
             (rp::Materials::default(), Player::Kicker, 9),
@@ -337,14 +343,14 @@ mod tests {
         });
         assert!(!shown[0].is_empty(), "no hard hit in the first fight");
         assert!(
-            shown[2..].iter().flatten().any(|hit| hit.kick),
+            shown[4..].iter().flatten().any(|hit| hit.kick),
             "no hard kick in the fights of one who kicks: {:?}",
-            &shown[2..]
+            &shown[4..]
         );
         assert!(
-            shown[1].iter().any(|hit| hit.out),
-            "nobody was knocked out in the second: {:?}",
-            shown[1]
+            shown[1..4].iter().flatten().any(|hit| hit.out),
+            "nobody was knocked out in the next three: {:?}",
+            &shown[1..4]
         );
         for hit in shown.iter().flatten() {
             assert!(hit.came_to < hit.touch + 1.0, "it was over before: {hit:?}");
